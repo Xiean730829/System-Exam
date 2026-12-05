@@ -1,0 +1,58 @@
+{{define "body"}}
+<header class="section-heading"><div><h1>{{.Title}}</h1>
+<p class="note">{{if eq .View "teacher-exams"}}查看负责的考试场次、开考时间和考位。{{else if eq .View "teacher-registrations"}}按场次核对报名与订单状态。{{else if eq .View "teacher-grades"}}录入已缴费考生的成绩，核对后统一发布。{{else if eq .View "teacher-classes"}}维护班级名单，按场次核对谁已报名。{{else}}以班级名单为基准，汇总报名及缴费。{{end}}</p></div>
+{{if .Export}}<a class="btn secondary" href="{{.Export}}">导出 CSV</a>{{end}}</header>
+
+{{if eq .View "teacher-exams"}}
+<details class="panel disclosure"><summary class="btn">新建场次</summary>
+<form class="form-grid" method="post" action="/teacher/exams"><input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>考试名称<input name="title" maxlength="36" required></label><label>报考地区<input name="region" maxlength="20" placeholder="如 潍坊市" required></label><label>考点<input name="venue" maxlength="30" required></label><label>考场<input name="room" maxlength="30" required></label>
+<label>报名开始<input type="datetime-local" name="opens" required></label><label>报名截止<input type="datetime-local" name="closes" required></label><label>考试开始<input type="datetime-local" name="starts" required></label><label>考试结束<input type="datetime-local" name="ends" required></label>
+<label>考位数<input type="number" name="capacity" min="1" max="500" value="20" required></label><label>报名费（元）<input type="number" name="fee" min="0.01" max="1000" step="0.01" required></label>
+<div class="actions"><button class="btn">创建场次</button><span class="note">时间使用北京时间。</span></div></form></details>
+<section class="panel pad"><div class="table-scroll"><table><thead><tr><th>考试</th><th>考试开始</th><th>地区与考点</th><th>报名状态</th><th>剩余考位</th><th>操作</th></tr></thead><tbody>
+{{range .Exams}}<tr><td>{{.Title}}<small>{{.ID}}</small></td><td>{{dateTime .Starts}}</td><td>{{.Region}} · {{.Venue}}</td><td><span class="badge">{{examStatus . $.Now}}</span></td><td>{{.Remaining}} / {{.Capacity}}</td><td><a class="btn secondary" href="/teacher/registrations?exam={{.ID}}">报名核验</a></td></tr>{{else}}<tr><td colspan="6">暂无场次</td></tr>{{end}}</tbody></table></div>{{template "pager" .}}</section>
+
+{{else if or (eq .View "teacher-registrations") (eq .View "teacher-grades")}}
+{{if .ExamID}}
+<form class="panel filters" method="get">{{template "teacher-exam-select" .}}
+<label>考生搜索<input type="search" name="q" value="{{.Search}}" placeholder="姓名开头、学号或报名编号"></label>
+{{if eq .View "teacher-registrations"}}{{template "state-filter" .}}{{end}}
+<button class="btn">搜索</button></form>
+<div class="metrics"><div class="panel"><span>已报名</span><strong>{{.Summary.Registered}} 人</strong></div><div class="panel"><span>已缴费</span><strong>{{.Summary.Confirmed}} 人</strong></div><div class="panel"><span>{{if .MockPayment}}模拟收款{{else}}已确认收款{{end}}</span><strong>¥{{money .Summary.PaidCents}}</strong></div></div>
+<section class="panel pad">
+{{if eq .View "teacher-grades"}}
+ <div class="panel-title"><h2>成绩名单</h2>
+ {{if .Exam.Published}}<span class="badge">已发布</span>
+ {{else}}<form action="/teacher/publish" method="post"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="exam" value="{{.ExamID}}"><button type="submit" class="btn" {{if not .CanPublish}}disabled{{end}}>发布成绩</button></form>{{end}}</div>
+ {{if and (not .Exam.Published) (gt .Outstanding 0)}}<p class="note">待录入 {{.Outstanding}} 人。</p>{{end}}{{if and (not .Exam.Published) (gt .Summary.Registered .Summary.Confirmed) (le .Exam.Ends .Now)}}<p class="note">仍有待核对的缴费订单，处理后可发布成绩。</p>{{end}}
+{{else}}<div class="panel-title"><h2>报名记录</h2><a class="btn secondary" href="/teacher/grades?exam={{.ExamID}}">查看该场成绩</a></div>{{end}}
+<div class="table-scroll"><table><thead><tr><th>考生</th><th>学号</th><th>报名编号</th><th>{{if eq .View "teacher-grades"}}成绩{{else}}缴费状态{{end}}</th><th>{{if eq .View "teacher-grades"}}操作{{else}}订单金额{{end}}</th></tr></thead><tbody>
+{{range .Entries}}<tr><td>{{.Name}}</td><td>{{.StudentNo}}</td><td>{{.ID}}</td>
+{{if eq $.View "teacher-grades"}}<td>{{if .Score.Valid}}{{.Score.Int64}}{{else}}待录入{{end}}</td><td>
+{{if and (not $.Exam.Published) (le $.Exam.Ends $.Now)}}<form class="inline-form" method="post" action="/teacher/grades"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="exam" value="{{$.ExamID}}"><input type="hidden" name="registration" value="{{.ID}}"><input type="number" name="score" min="0" max="100" aria-label="{{.Name}}的成绩" {{if .Score.Valid}}value="{{.Score.Int64}}"{{end}} required><button class="btn secondary">保存</button></form>{{else}}—{{end}}</td>
+{{else}}<td>{{status .State}}</td><td>¥{{money .Fee}}</td>{{end}}</tr>
+{{else}}<tr><td colspan="5">没有符合条件的记录。</td></tr>{{end}}</tbody></table></div>{{template "pager" .}}</section>
+{{else}}<section class="panel pad"><p>先创建一场考试。</p></section>{{end}}
+
+{{else if eq .View "teacher-classes"}}
+<div class="class-actions">
+ <details class="panel disclosure"><summary class="btn">新增班级</summary><form method="post" action="/teacher/classes" class="form-stack"><input type="hidden" name="csrf" value="{{.CSRF}}"><label>班级名称<input name="name" maxlength="30" required></label><button class="btn">创建班级</button></form></details>
+ {{if .ClassID}}<details class="panel disclosure"><summary class="btn secondary">编辑班级</summary><form method="post" action="/teacher/classes" class="form-stack"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="class" value="{{.ClassID}}"><label>班级名称<input name="name" value="{{.ClassName}}" maxlength="30" required></label><button class="btn">保存班级</button></form></details>
+ <details class="panel disclosure"><summary class="btn secondary">录入学生</summary><form method="post" action="/teacher/classes/members" class="form-stack"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="class" value="{{.ClassID}}"><label>{{.ClassName}}学生名单<textarea name="roster" rows="4" placeholder="每行填写学号,姓名" maxlength="8000" required></textarea></label><button class="btn">保存学生名单</button></form></details>{{end}}
+</div>
+{{if .Classes}}<form class="panel filters" method="get">
+ <label>班级<select name="class">{{range .Classes}}<option value="{{.ID}}" {{if eq (printf "%d" .ID) $.ClassID}}selected{{end}}>{{.Name}}</option>{{end}}</select></label>
+ {{if .Exams}}{{template "teacher-exam-select" .}}<label>报名状态<select name="state"><option value="">全部状态</option><option value="missing" {{if eq .State "missing"}}selected{{end}}>未报名</option><option value="pending" {{if eq .State "pending"}}selected{{end}}>已报名待缴费</option><option value="confirmed" {{if eq .State "confirmed"}}selected{{end}}>已缴费</option></select></label>{{end}}<button class="btn">查看名单</button>
+</form>{{end}}
+<section class="panel pad"><h2>学生名单</h2>
+{{if and .ClassID .ExamID}}<div class="table-scroll"><table><thead><tr><th>学号</th><th>姓名</th><th>报名状态</th><th>报名编号</th></tr></thead><tbody>
+{{range .Roster}}<tr><td>{{.Number}}</td><td>{{.Name}}</td><td><span class="badge">{{status .State}}</span></td><td>{{.Registration}}</td></tr>{{else}}<tr><td colspan="4">没有符合条件的学生。</td></tr>{{end}}</tbody></table></div>
+{{else}}<p class="note">创建班级和场次后可以核对学生报名。</p>{{end}}</section>
+
+{{else}}
+{{if .Exams}}<form class="panel filters" method="get">{{template "teacher-exam-select" .}}<label>统计范围<select name="class"><option value="">全部班级</option>{{range .Classes}}<option value="{{.ID}}" {{if eq (printf "%d" .ID) $.ClassID}}selected{{end}}>{{.Name}}</option>{{end}}</select></label><button class="btn">查看统计</button></form>{{end}}
+<section class="panel pad"><div class="panel-title"><h2>班级汇总</h2><p class="note">已报名包含待缴费与已缴费。</p></div><div class="table-scroll"><table><thead><tr><th>班级</th><th>名单人数</th><th>已报名</th><th>未报名</th><th>待缴费</th><th>已缴费</th><th>{{if .MockPayment}}模拟收款{{else}}收款{{end}}</th></tr></thead><tbody>
+{{range .Reports}}<tr><td>{{.Name}}</td><td>{{.Size}}</td><td>{{.Registered}}</td><td>{{lenRoster .}}</td><td>{{.Pending}}</td><td>{{.Confirmed}}</td><td>¥{{money .PaidCents}}</td></tr>{{else}}<tr><td colspan="7">暂无班级统计。</td></tr>{{end}}</tbody></table></div></section>
+{{end}}
+{{end}}

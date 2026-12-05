@@ -1,0 +1,8 @@
+{{define "body"}}<header class="section-heading"><div><h1>成绩查询</h1><p class="note">按报名场次查询本人已发布的成绩。</p></div></header>
+<form class="panel filters" method="get" action="/student/scores">
+<label>考试场次<select name="exam" required><option value="">选择场次</option>{{range .Mine}}<option value="{{.ExamID}}" {{if eq .ExamID $.ExamID}}selected{{end}}>{{.Title}} · {{date .Starts}} · {{.Region}}</option>{{end}}</select></label>
+<label>报名编号（选填）<input type="search" name="no" value="{{.Search}}" maxlength="36" placeholder="可从我的报名复制"></label><button class="btn">查询成绩</button></form>
+<section class="panel pad narrow"><h2>查询结果</h2>
+{{if .Result}}{{if .Result.Score.Valid}}<dl><dt>考试</dt><dd>{{.Result.Title}}</dd><dt>报名编号</dt><dd>{{.Result.Registration}}</dd><dt>成绩</dt><dd class="score">{{.Result.Score.Int64}} 分</dd></dl>
+{{else if ne .Result.State "confirmed"}}<p class="note">该场次报名尚未确认。</p>{{else}}<p class="note">该场次成绩尚未发布。</p>{{end}}
+{{else if .Message}}<p class="note">{{.Message}}</p>{{else}}<p class="note">选择场次后点击查询。</p>{{end}}</section>{{end}}

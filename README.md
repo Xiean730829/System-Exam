@@ -1,3 +1,64 @@
 # 校园考务系统
 
-网上报名、缴费与查分课程设计。
+计算机网络课程设计。使用 Go、HTML 模板和 SQLite，支持考试报名、缴费、查分、教师场次与班级管理、按场次统计和 CSV 导出。支付模式包括本地模拟与微信 Native 直连商户。
+
+## 在 Windows 上启动演示
+
+安装 Go 1.27.4 或更新的受支持版本。进入仓库目录，在 PowerShell 中执行：
+
+~~~powershell
+go run ./cmd/system-exam -demo
+~~~
+
+在浏览器打开 http://127.0.0.1:8080。演示账号为学生 student、student2 和教师 teacher，三个账号的演示密码均为 Classroom-demo-2026!。账号和场次仅在空的模拟数据库中写入一次，默认保存在 data/mock.db。
+
+- 学生登录后可以按地区、考点、月份查找场次，确认报名并完成模拟缴费。
+- 教师可以选择对应场次核验订单，编辑班级、批量录入学生、筛出未报名学生并导出记录。演示学生可查询已发布的 92 分。
+- 其他考试提供全国计算机等级考试、软考和一级建造师的官方入口。报名与缴费在对应官方平台完成。
+
+## 微信 Native 真实支付
+
+直连 Native 需要开通对应权限的微信支付商户号，以及与商户绑定的合规 AppID。普通个人收款码无法替代此 API。文档中的小微商户由具备资格的支付服务商进件，适用范围和直连方式不同。本项目使用微信支付官方 Go SDK 对接直连商户。[Native 产品介绍](https://pay.wechatpay.cn/doc/v3/merchant/4012791874) · [小微商户说明](https://pay.wechatpay.cn/doc/v2/partner/4014115330) · [官方 Go SDK](https://github.com/wechatpay-apiv3/wechatpay-go)
+
+真实支付模式使用独立数据库，默认 data/wechat.db。先设置对应环境变量，再创建内部账号并启动。密钥文件放在仓库之外。下面的域名和路径仅为填写示例。
+
+~~~powershell
+$env:EXAM_PAYMENT_MODE = "wechat"
+$env:EXAM_ORIGIN = "https://exam.example.com"
+$env:WECHAT_NOTIFY_URL = "https://notify.example.com/payments/wechat/notify"
+$env:EXAM_REAL_MAX_CENTS = "100"
+$env:WECHAT_MCH_ID = "<商户号>"
+$env:WECHAT_APP_ID = "<绑定的 AppID>"
+$env:WECHAT_MCH_SERIAL = "<商户 API 证书序列号>"
+$env:WECHAT_MCH_PRIVATE_KEY_FILE = "C:\private\apiclient_key.pem"
+$env:WECHAT_PAY_PUBLIC_KEY_ID = "<微信支付公钥 ID>"
+$env:WECHAT_PAY_PUBLIC_KEY_FILE = "C:\private\pub_key.pem"
+$env:WECHAT_API_V3_KEY = Read-Host "输入 APIv3 密钥" -MaskInput
+~~~
+
+应用固定监听回环地址，默认 127.0.0.1:8080。使用 HTTPS 反向代理保留原始 Host，将私人登录站点转发给应用。微信需要能访问通知域名的 HTTPS 回调路径。单独使用通知域名时，公网代理只需转发精确的 POST /payments/wechat/notify。其余路径由私人站点访问规则保护。回调不依赖浏览器会话，收到报文后会验证微信签名。反向代理避免记录 /reset 的查询参数和回调原文。
+
+微信模式默认单笔上限 100 分。创建一个 0.01 元测试场次后，从学生账号生成付款二维码，核对收款方和金额，再用微信确认付款。成功后在学生订单和教师统计里核对同一笔交易。微信真实支付涉及商户权限、真实密钥和可访问的通知地址。[Native 下单与查单](https://pay.wechatpay.cn/doc/v3/merchant/4012791891) · [支付成功通知](https://pay.wechatpay.cn/doc/v3/merchant/4012791882)
+
+## 创建内部账号与账号找回
+
+应用提供内部账号创建命令。教师账号不填学号。学生学号用于与教师导入的班级名单关联。
+
+~~~powershell
+$env:EXAM_NEW_PASSWORD = Read-Host "输入至少 12 字节的新密码" -MaskInput
+go run ./cmd/system-exam -create-user teacher01 -role teacher -name "周老师" -email "teacher@example.com"
+go run ./cmd/system-exam -create-user student01 -role student -name "林同学" -email "student@example.com" -student-no 24010101
+Remove-Item Env:EXAM_NEW_PASSWORD
+go run ./cmd/system-exam
+~~~
+
+账号邮箱由开通者录入。需要发送账号找回邮件时，配置 EXAM_SMTP_ADDR、EXAM_SMTP_USER、EXAM_SMTP_PASSWORD 和 EXAM_SMTP_FROM。SMTP 使用 TLS。找回邮件包含登录名和 20 分钟有效的一次性重置链接，重置后撤销该账号的旧登录会话。
+
+## 验证
+
+~~~text
+go test ./...
+go vet ./...
+~~~
+
+[需求、E-R 模型、接口和网络安全设计](docs/design.md)

@@ -1,0 +1,68 @@
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS users (
+ id INTEGER PRIMARY KEY, username TEXT NOT NULL COLLATE NOCASE UNIQUE, name TEXT NOT NULL,
+ email TEXT NOT NULL COLLATE NOCASE UNIQUE, student_no TEXT UNIQUE,
+ password_hash TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('student','teacher')),
+ CHECK((role='student' AND student_no IS NOT NULL) OR (role='teacher' AND student_no IS NULL))
+);
+CREATE TABLE IF NOT EXISTS sessions (
+ token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
+CREATE TABLE IF NOT EXISTS reset_tokens (
+ token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS reset_expiry ON reset_tokens(expires_at);
+CREATE TABLE IF NOT EXISTS exams (
+ id TEXT PRIMARY KEY, teacher_id INTEGER NOT NULL REFERENCES users(id), title TEXT NOT NULL,
+ region TEXT NOT NULL, venue TEXT NOT NULL, room TEXT NOT NULL, starts_at INTEGER NOT NULL,
+ ends_at INTEGER NOT NULL, opens_at INTEGER NOT NULL, closes_at INTEGER NOT NULL,
+ capacity INTEGER NOT NULL CHECK(capacity>0), fee_cents INTEGER NOT NULL CHECK(fee_cents BETWEEN 1 AND 100000),
+ published_at INTEGER,
+ CHECK(opens_at < closes_at AND closes_at <= starts_at AND starts_at < ends_at)
+);
+CREATE INDEX IF NOT EXISTS exams_schedule ON exams(starts_at,id);
+CREATE INDEX IF NOT EXISTS exams_region ON exams(region,venue,starts_at,id);
+CREATE INDEX IF NOT EXISTS exams_owner ON exams(teacher_id,starts_at,id);
+CREATE TABLE IF NOT EXISTS registrations (
+ id TEXT PRIMARY KEY, student_id INTEGER NOT NULL REFERENCES users(id), exam_id TEXT NOT NULL REFERENCES exams(id),
+ state TEXT NOT NULL CHECK(state IN ('pending','confirmed','expired')), created_at INTEGER NOT NULL,
+ UNIQUE(student_id,exam_id)
+);
+CREATE INDEX IF NOT EXISTS registration_exam_state ON registrations(exam_id,state);
+CREATE TABLE IF NOT EXISTS orders (
+ id TEXT PRIMARY KEY, registration_id TEXT NOT NULL REFERENCES registrations(id),
+ provider TEXT NOT NULL CHECK(provider IN ('mock','wechat')),
+ fee_cents INTEGER NOT NULL CHECK(fee_cents>0),
+ state TEXT NOT NULL CHECK(state IN ('pending','paid','closed')),
+ created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, paid_at INTEGER,
+ external_id TEXT UNIQUE, code_url TEXT, gateway_started INTEGER NOT NULL DEFAULT 0 CHECK(gateway_started IN (0,1)),
+ CHECK((state='paid' AND paid_at IS NOT NULL AND external_id IS NOT NULL) OR
+       (state<>'paid' AND paid_at IS NULL AND external_id IS NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS current_order ON orders(registration_id) WHERE state IN ('pending','paid');
+CREATE INDEX IF NOT EXISTS order_history ON orders(registration_id,created_at);
+CREATE INDEX IF NOT EXISTS order_expiry ON orders(state,expires_at);
+CREATE TABLE IF NOT EXISTS grades (
+ registration_id TEXT PRIMARY KEY REFERENCES registrations(id), score INTEGER NOT NULL CHECK(score BETWEEN 0 AND 100),
+ updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS classes (
+ id INTEGER PRIMARY KEY, teacher_id INTEGER NOT NULL REFERENCES users(id), name TEXT NOT NULL,
+ UNIQUE(teacher_id,name)
+);
+CREATE TABLE IF NOT EXISTS class_members (
+ class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE, student_no TEXT NOT NULL, name TEXT NOT NULL,
+ PRIMARY KEY(class_id,student_no)
+);
+CREATE INDEX IF NOT EXISTS class_member_student ON class_members(student_no);
+CREATE VIEW IF NOT EXISTS exam_statistics AS
+ SELECT e.id AS exam_id,e.teacher_id,
+        COUNT(CASE WHEN r.state IN ('pending','confirmed') THEN 1 END) AS registered,
+        COUNT(CASE WHEN r.state='confirmed' THEN 1 END) AS confirmed,
+        COALESCE(SUM(CASE WHEN o.state='paid' THEN o.fee_cents ELSE 0 END),0) AS paid_cents
+ FROM exams e LEFT JOIN registrations r ON r.exam_id=e.id
+ LEFT JOIN orders o ON o.registration_id=r.id AND o.state='paid'
+ GROUP BY e.id,e.teacher_id;

@@ -1,0 +1,17 @@
+{{define "body"}}<section class="panel auth-card"><h1>{{.Title}}</h1>
+{{if .Message}}<p role="status">{{.Message}}</p>{{end}}
+{{if eq .View "reset"}}
+<form class="form-stack" method="post" action="/reset">
+ <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="token" value="{{.Token}}">
+ <label>新密码<input name="password" type="password" minlength="12" maxlength="128" autocomplete="new-password" required></label>
+ <label>确认新密码<input name="confirm" type="password" minlength="12" maxlength="128" autocomplete="new-password" required></label>
+ <button class="btn" type="submit">设置新密码</button>
+</form>
+{{else}}
+<p class="note">输入开户时登记的邮箱。</p>
+<form class="form-stack" method="post" action="/recovery"><input type="hidden" name="csrf" value="{{.CSRF}}">
+ <label>邮箱<input type="email" name="email" maxlength="254" autocomplete="email" required></label>
+ <button class="btn" type="submit">发送找回邮件</button>
+</form>
+{{end}}
+<a class="text-button" href="/login">返回登录</a></section>{{end}}

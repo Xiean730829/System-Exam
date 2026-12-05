@@ -1,0 +1,193 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"time"
+)
+
+const WeChatMinLifetime = 90 * time.Second
+
+type Order struct {
+	ID, Registration, ExamID, Title, Provider, State, CodeURL, ExternalID string
+	StudentID                                                             int64
+	Fee                                                                   int
+	Expires, Created                                                      int64
+	Started                                                               bool
+}
+
+const orderFields = "o.id,r.id,e.id,e.title,o.provider,o.state,COALESCE(o.code_url,''),COALESCE(o.external_id,''),r.student_id,o.fee_cents,o.expires_at,o.created_at,o.gateway_started"
+const fromOrder = " FROM orders o JOIN registrations r ON r.id=o.registration_id JOIN exams e ON e.id=r.exam_id "
+
+func scanOrder(row interface{ Scan(...any) error }) (Order, error) {
+	var o Order
+	err := row.Scan(&o.ID, &o.Registration, &o.ExamID, &o.Title, &o.Provider, &o.State, &o.CodeURL, &o.ExternalID, &o.StudentID, &o.Fee, &o.Expires, &o.Created, &o.Started)
+	return o, err
+}
+func (s *Store) Order(ctx context.Context, owner int64, id string) (Order, error) {
+	return scanOrder(s.QueryRowContext(ctx, "SELECT "+orderFields+fromOrder+"WHERE r.student_id=? AND o.id=?", owner, id))
+}
+
+func (s *Store) Enroll(ctx context.Context, student int64, examID, provider string, now time.Time) (Order, error) {
+	var result Order
+	err := s.Transaction(ctx, func(tx *sql.Tx) error {
+		existing, err := scanOrder(tx.QueryRowContext(ctx, "SELECT "+orderFields+fromOrder+"WHERE r.student_id=? AND r.exam_id=? AND o.state IN ('pending','paid')", student, examID))
+		if err == nil {
+			result = existing
+			return nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		var opens, closes int64
+		var capacity, used, fee int
+		var title string
+		err = tx.QueryRowContext(ctx, "SELECT e.opens_at,e.closes_at,e.capacity,e.fee_cents,e.title,t.registered FROM exams e JOIN exam_statistics t ON t.exam_id=e.id WHERE e.id=?", examID).
+			Scan(&opens, &closes, &capacity, &fee, &title, &used)
+		if err != nil {
+			return err
+		}
+		if now.Unix() < opens || now.Unix() >= closes || used >= capacity ||
+			(provider == "wechat" && closes <= now.Add(WeChatMinLifetime).Unix()) {
+			return ErrUnavailable
+		}
+		var registration string
+		err = tx.QueryRowContext(ctx, "SELECT id FROM registrations WHERE student_id=? AND exam_id=?", student, examID).Scan(&registration)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			registration = ID("BM")
+			_, err = tx.ExecContext(ctx, "INSERT INTO registrations VALUES(?,?,?,?,?)", registration, student, examID, "pending", now.Unix())
+		case err == nil:
+			res, e := tx.ExecContext(ctx, "UPDATE registrations SET state='pending',created_at=? WHERE id=? AND state='expired'", now.Unix(), registration)
+			err = requireChange(res, e)
+		}
+		if err != nil {
+			return err
+		}
+		id := ID("EXAM")
+		expires := min(closes, now.Add(30*time.Minute).Unix())
+		_, err = tx.ExecContext(ctx, "INSERT INTO orders(id,registration_id,provider,fee_cents,state,created_at,expires_at) VALUES(?,?,?,?,?,?,?)", id, registration, provider, fee, "pending", now.Unix(), expires)
+		if err == nil {
+			result = Order{ID: id, Registration: registration, ExamID: examID, Title: title, Provider: provider, State: "pending", StudentID: student, Fee: fee, Expires: expires, Created: now.Unix()}
+		}
+		return err
+	})
+	return result, err
+}
+
+func (s *Store) MarkStarted(ctx context.Context, id string, owner int64, now time.Time) error {
+	res, err := s.ExecContext(ctx, "UPDATE orders SET gateway_started=1 WHERE id=? AND state='pending' AND expires_at>CASE WHEN provider='wechat' THEN ? ELSE ? END AND registration_id IN (SELECT id FROM registrations WHERE student_id=?)", id, now.Add(WeChatMinLifetime).Unix(), now.Unix(), owner)
+	return requireChange(res, err)
+}
+func (s *Store) SetCode(ctx context.Context, id, code string) error {
+	_, err := s.ExecContext(ctx, "UPDATE orders SET code_url=? WHERE id=? AND state='pending'", code, id)
+	return err
+}
+
+type Receipt struct {
+	OrderID, Provider, TransactionID, Currency string
+	Amount                                     int
+	PaidAt                                     int64
+}
+
+func (s *Store) Confirm(ctx context.Context, r Receipt) error {
+	if r.TransactionID == "" || r.Currency != "CNY" || r.PaidAt <= 0 {
+		return ErrPaymentMismatch
+	}
+	return s.Transaction(ctx, func(tx *sql.Tx) error {
+		order, err := scanOrder(tx.QueryRowContext(ctx, "SELECT "+orderFields+fromOrder+"WHERE o.id=?", r.OrderID))
+		if err != nil {
+			return err
+		}
+		if order.Fee != r.Amount || order.Provider != r.Provider || !order.Started {
+			return ErrPaymentMismatch
+		}
+		if order.State == "paid" && order.ExternalID == r.TransactionID {
+			return nil
+		}
+		if order.State != "pending" {
+			return ErrPaymentMismatch
+		}
+		var linked string
+		err = tx.QueryRowContext(ctx, "SELECT id FROM orders WHERE external_id=?", r.TransactionID).Scan(&linked)
+		if err == nil {
+			return ErrPaymentMismatch
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		result, err := tx.ExecContext(ctx, "UPDATE orders SET state='paid',external_id=?,paid_at=?,code_url=NULL WHERE id=? AND state='pending'", r.TransactionID, r.PaidAt, r.OrderID)
+		if err = requireChange(result, err); err != nil {
+			return err
+		}
+		result, err = tx.ExecContext(ctx, "UPDATE registrations SET state='confirmed' WHERE id=? AND state='pending'", order.Registration)
+		return requireChange(result, err)
+	})
+}
+func (s *Store) Close(ctx context.Context, id string) error {
+	return s.Transaction(ctx, func(tx *sql.Tx) error {
+		var registration string
+		err := tx.QueryRowContext(ctx, "UPDATE orders SET state='closed',code_url=NULL WHERE id=? AND state='pending' RETURNING registration_id", id).Scan(&registration)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		result, err := tx.ExecContext(ctx, "UPDATE registrations SET state='expired' WHERE id=? AND state='pending'", registration)
+		return requireChange(result, err)
+	})
+}
+func (s *Store) Expired(ctx context.Context, now time.Time) ([]Order, error) {
+	rows, err := s.QueryContext(ctx, "SELECT "+orderFields+fromOrder+"WHERE o.state='pending' AND o.expires_at<=? ORDER BY o.expires_at LIMIT 50", now.Unix())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var list []Order
+	for rows.Next() {
+		o, err := scanOrder(rows)
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, o)
+	}
+	return list, rows.Err()
+}
+
+type Registration struct {
+	ID, ExamID, Title, State, OrderID, Region, Venue string
+	Starts                                           int64
+	Fee                                              int
+}
+
+func (s *Store) Mine(ctx context.Context, student int64) ([]Registration, error) {
+	rows, err := s.QueryContext(ctx, "SELECT r.id,e.id,e.title,r.state,COALESCE(o.id,''),e.region,e.venue,e.starts_at,e.fee_cents FROM registrations r JOIN exams e ON r.exam_id=e.id LEFT JOIN orders o ON o.registration_id=r.id AND o.state IN ('pending','paid') WHERE r.student_id=? ORDER BY r.created_at DESC,r.id", student)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Registration
+	for rows.Next() {
+		var r Registration
+		if err = rows.Scan(&r.ID, &r.ExamID, &r.Title, &r.State, &r.OrderID, &r.Region, &r.Venue, &r.Starts, &r.Fee); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+type GradeResult struct {
+	Registration, Title, State string
+	Score                      sql.NullInt64
+	Published                  int64
+}
+
+func (s *Store) Score(ctx context.Context, student int64, examID, registration string) (GradeResult, error) {
+	var g GradeResult
+	err := s.QueryRowContext(ctx, "SELECT r.id,e.title,r.state,CASE WHEN e.published_at IS NOT NULL THEN g.score END,COALESCE(e.published_at,0) FROM registrations r JOIN exams e ON e.id=r.exam_id LEFT JOIN grades g ON g.registration_id=r.id WHERE r.student_id=? AND e.id=? AND (?='' OR r.id=?)",
+		student, examID, registration, registration).Scan(&g.Registration, &g.Title, &g.State, &g.Score, &g.Published)
+	return g, err
+}

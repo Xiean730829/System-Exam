@@ -1,0 +1,4 @@
+{{define "body"}}<header class="section-heading"><div><h1>我的报名</h1><p class="note">查看报名编号、缴费状态和考试场次。</p></div><a class="btn secondary" href="/student/exams">浏览考试</a></header>
+<section class="panel pad"><div class="table-scroll"><table><thead><tr><th>考试</th><th>报名编号</th><th>考试时间</th><th>考点</th><th>状态</th><th>操作</th></tr></thead><tbody>
+{{range .Mine}}<tr><td>{{.Title}}</td><td>{{.ID}}</td><td>{{dateTime .Starts}}</td><td>{{.Venue}}</td><td><span class="badge">{{status .State}}</span></td><td>{{if .OrderID}}<a href="/student/pay/{{.OrderID}}" class="btn secondary">{{if eq .State "pending"}}去缴费{{else}}查看订单{{end}}</a>{{else}}<a href="/student/exams/{{.ExamID}}" class="btn secondary">查看场次</a>{{end}}</td></tr>{{else}}<tr><td colspan="6">暂无报名记录</td></tr>{{end}}
+</tbody></table></div></section>{{end}}

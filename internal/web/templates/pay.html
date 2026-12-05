@@ -1,0 +1,21 @@
+{{define "body"}}
+<header class="section-heading"><div><h1>报名缴费</h1><p class="note">{{.Order.Title}}</p></div><ol class="steps"><li>查找场次</li><li>确认报名</li><li aria-current="step">缴费</li></ol></header>
+<section class="panel pad narrow" {{if and (eq .Order.Provider "wechat") (eq .Order.State "pending") .Order.CodeURL}}data-payment-status="/student/pay/{{.Order.ID}}/status"{{end}}>
+ {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+ {{if .Message}}<p role="status">{{.Message}}</p>{{end}}
+ <dl><dt>订单编号</dt><dd>{{.Order.ID}}</dd><dt>报名编号</dt><dd>{{.Order.Registration}}</dd><dt>订单金额</dt><dd>¥{{money .Order.Fee}}</dd><dt>支付截止</dt><dd>{{dateTime .Order.Expires}}</dd></dl>
+ {{if eq .Order.State "paid"}}<p class="success" role="status">订单已确认，报名成功。</p>
+ {{else if eq .Order.State "closed"}}<p class="note">订单已关闭，可以返回考试列表重新报名。</p>
+ {{else if lt .Order.Expires .Now}}<p class="note">支付时间已结束，正在核对订单状态。</p>
+ {{else if eq .Order.Provider "mock"}}
+  <h2>模拟缴费</h2><p class="note">课程演示订单，金额仅用于演示。</p>
+  {{if .Order.Started}}<form class="actions" method="post" action="/student/pay/{{.Order.ID}}/mock"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn" name="result" value="success">模拟支付成功</button><button class="btn secondary" name="result" value="failure">模拟支付失败</button></form>
+  {{else}}<form method="post" action="/student/pay/{{.Order.ID}}/open"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn">模拟扫码</button></form>{{end}}
+ {{else}}
+  <h2>微信扫码支付</h2>
+  {{if .Order.CodeURL}}<img class="qr" src="/student/pay/{{.Order.ID}}/qr" width="240" height="240" alt="使用微信扫一扫付款"><p class="note">系统收到支付结果后会更新报名状态。</p>
+  {{else}}<form method="post" action="/student/pay/{{.Order.ID}}/open"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn">生成微信支付二维码</button></form>{{end}}
+ {{end}}
+ <div class="actions secondary-actions"><a class="btn secondary" href="/student/registrations">返回我的报名</a>
+ {{if and (eq .Order.Provider "wechat") (eq .Order.State "pending") .Order.Started}}<form method="post" action="/student/pay/{{.Order.ID}}/sync"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn secondary">查支付结果</button></form>{{end}}</div>
+</section>{{end}}

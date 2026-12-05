@@ -1,0 +1,81 @@
+# 网上报名及查分设计说明
+
+## 需求与架构
+
+| 功能 | 行为 |
+| --- | --- |
+| 登录 | 登录、退出、邮箱找回。浏览器保存随机会话令牌，数据库保存令牌哈希和到期时间 |
+| 报名 | 按考试名称、编号、地区、考点和月份查找。确认后保留考位，缴费成功确认报名 |
+| 教师管理 | 创建本人负责的场次、维护班级名单、筛选报名记录、录入发布成绩和导出 CSV |
+| 数据存储 | SQLite 保存帐号、班级、场次、报名、订单和成绩。统计使用同一订单状态口径 |
+
+一个 Go 进程使用 net/http 处理路由，使用 html/template 渲染学生与教师页面。查询与写入使用参数化 SQL。支付适配器按运行环境切换，模拟与真实使用独立文件。数据库定义见 [schema.sql](../internal/store/schema.sql)。
+
+## E-R 模型
+
+~~~mermaid
+erDiagram
+    USER ||--o{ EXAM : "管理场次"
+    USER ||--o{ REGISTRATION : "提交报名"
+    EXAM ||--o{ REGISTRATION : "接收报名"
+    REGISTRATION ||--o{ ORDER : "产生订单"
+    REGISTRATION ||--o| GRADE : "对应成绩"
+    USER ||--o{ CLASS : "管理班级"
+    CLASS ||--o{ CLASS_MEMBER : "包含名单成员"
+~~~
+
+班级名单可以先于账号创建。课设内各学生使用唯一学号，班级核验时以学号连接账号，再从班级名单左连接到指定场次的报名记录。左连接保留了没有报名的学生。
+
+| 关系 | 主键、外键与约束 |
+| --- | --- |
+| users | id 主键，登录名、邮箱及学生学号唯一 |
+| exams | id 主键，teacher_id 外键，约束报名和考试时间顺序 |
+| registrations | id 主键，student_id 和 exam_id 外键，两列联合唯一 |
+| orders | id 主键，registration_id 外键。部分唯一索引约束每条报名最多有一张待付或已付订单 |
+| grades | registration_id 兼作主键和外键，分数范围 0–100 |
+| classes、class_members | 教师与班级名联合唯一，名单的班级和学号联合唯一 |
+| exam_statistics | 每场聚合待付及已确认报名数、已缴费数量和成功订单金额 |
+
+## HTTP 链路
+
+| 入口 | 行为 |
+| --- | --- |
+| POST /login、POST /logout | 账号认证与会话生成、撤销 |
+| GET /student/exams | 筛选、分页或请求 HTML 列表片段 |
+| POST /student/exams/{exam}/register | 用数据库事务完成报名和占位 |
+| POST /student/pay/{id}/open | 使用本地订单金额生成支付订单。微信模式返回自有页面展示的二维码 |
+| GET /student/pay/{id}/status | 读取当前学生本人订单的本地状态 |
+| POST /student/pay/{id}/sync | 已打开的真实订单可向微信查询 |
+| POST /payments/wechat/notify | 对原始通知验签、解密、核对订单并更新状态 |
+| GET /student/scores | 按登录学生和场次查已发布成绩，可再核对报名号 |
+| /teacher/* | 当前教师的场次、报名、成绩、班级及统计。CSV 沿用页面筛选口径 |
+
+## 网络与支付安全
+
+- 登录、报名、创建订单、成绩修改和发布为 POST。核验 Origin、同站请求头和随机 CSRF 令牌。学生只能读取本人的报名与订单，教师的数据库查询按所属场次或班级过滤。
+- 登录使用加盐 PBKDF2-HMAC-SHA256，会话和找回令牌存哈希。真实支付站点使用 HTTPS、Secure/HttpOnly/SameSite Cookie、固定 Host、CSP、禁止被嵌入及登录与查单限流。
+- 订单金额按整数分从考试价格写入数据库。微信下单请求由官方 SDK 使用商户证书私钥签名。响应和通知使用配置的微信支付公钥验签，通知再用 APIv3 密钥解密。
+- 支付成功时核对商户、AppID、Native 类型、商户订单号、币种、应付金额和渠道交易号。订单和报名在一个事务内确认，重复通知只确认一次。用户支付按钮和页面轮询只读取后端已确认的结果。
+- 到期释放考位前先向微信核对订单。若已付款，先确认报名。若微信订单仍未支付，则关单后释放考位。对于曾尝试下单的本地订单，至少在到期两分钟后按微信明确返回的订单不存在处理。支付截止不足 90 秒的场次不再新建微信订单，以留出微信的最短有效期。
+- 用户名与密码找回均通过开户邮箱完成，数据库仅保存不可逆密码哈希。统一找回提示和频率限制降低账号枚举及邮件骚扰风险。
+
+[微信支付开发指引](https://pay.wechatpay.cn/doc/v3/merchant/4012791891) · [微信支付回调](https://pay.wechatpay.cn/doc/v3/merchant/4012791882) · [OWASP 授权核验](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html)
+
+## 查询性能
+
+场次列表按时间稳定排序，按地区和考点筛选时使用复合索引。页面只请求当前页，切页时保留表头、行位和分页按钮位置。查分直接按学生与场次的唯一键定位报名。
+
+在 SQLite 客户端打开演示数据库，可执行以下查询查看索引使用情况：
+
+~~~sql
+EXPLAIN QUERY PLAN SELECT id FROM exams
+WHERE region = '潍坊市' AND venue = '潍坊考点'
+ORDER BY starts_at, id LIMIT 5;
+
+EXPLAIN QUERY PLAN SELECT id FROM registrations
+WHERE student_id = 2 AND exam_id = 'EX-2608';
+~~~
+
+## 与安徽自考系统的比较
+
+都包含在线报名、费用确认和成绩查询。安徽自考一次可选多门课，还涉及新生照片审核、准考证与成绩复核。课程系统采用一条报名对应一个考试场次，以班级名单为核验对象。 [安徽自考报名说明](https://www.wuhu.gov.cn/openness/public/6596211/41280250.html) · [安徽自考成绩复核说明](https://www.ahcy.gov.cn/foundPolicy/policyInterpretDetail.html?id=0f13b64d670a42baa6d91e4a5cefe9db)
