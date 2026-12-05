@@ -1,0 +1,335 @@
+package web
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/Xiean730829/System-Exam/internal/store"
+)
+
+func (s *Server) teacherExams(w http.ResponseWriter, r *http.Request, u store.User) {
+	const size = 8
+	page := number(r.URL.Query().Get("page"), 1, 10000, 1)
+	exams, count, err := s.config.Store.Exams(r.Context(), store.ExamFilter{Teacher: u.ID, Limit: size, Offset: (page - 1) * size})
+	if err != nil {
+		s.dbError(w, r, u, err)
+		return
+	}
+	pages, prev, next := pageLinks(r, count, page, size)
+	s.view(w, r, "teacher", Data{Title: "场次管理", View: "teacher-exams", User: u, Exams: exams, Page: page, Pages: pages, Previous: prev, Next: next, Count: count, Size: size}, 0)
+}
+
+var currency = regexp.MustCompile("^[0-9]{1,4}(\\.[0-9]{1,2})?$")
+
+func cents(value string) int {
+	if !currency.MatchString(value) {
+		return 0
+	}
+	integer, fraction, _ := strings.Cut(value, ".")
+	a, _ := strconv.Atoi(integer)
+	if fraction == "" {
+		return 100 * a
+	}
+	if len(fraction) == 1 {
+		fraction += "0"
+	}
+	b, _ := strconv.Atoi(fraction)
+	return 100*a + b
+}
+func (s *Server) createExam(w http.ResponseWriter, r *http.Request, u store.User) {
+	parse := func(key string) int64 {
+		date, err := time.ParseInLocation("2006-01-02T15:04", r.PostForm.Get(key), zone)
+		if err != nil {
+			return 0
+		}
+		return date.Unix()
+	}
+	e := store.Exam{ID: store.ID("EX"), Title: trim(r.PostForm.Get("title"), 108), Region: trim(r.PostForm.Get("region"), 60),
+		Venue: trim(r.PostForm.Get("venue"), 90), Room: trim(r.PostForm.Get("room"), 90),
+		Opens: parse("opens"), Closes: parse("closes"), Starts: parse("starts"), Ends: parse("ends"),
+		Capacity: number(r.PostForm.Get("capacity"), 1, 500, 0), Fee: cents(r.PostForm.Get("fee"))}
+	if e.Title == "" || e.Region == "" || e.Venue == "" || e.Room == "" || e.Opens <= 0 || e.Opens >= e.Closes || e.Closes > e.Starts ||
+		e.Starts >= e.Ends || e.Ends <= time.Now().Unix() || e.Capacity == 0 || e.Fee < 1 || e.Fee > s.config.Payments.MaxCents {
+		s.fail(w, r, u, 400, fmt.Sprintf("请核对报名、考试时间、考点、人数和费用。单笔费用上限为 ¥%.2f。", float64(s.config.Payments.MaxCents)/100))
+		return
+	}
+	if err := s.config.Store.CreateExam(r.Context(), u.ID, e); err != nil {
+		s.dbError(w, r, u, err)
+		return
+	}
+	http.Redirect(w, r, "/teacher/exams", 303)
+}
+func (s *Server) teacherScope(w http.ResponseWriter, r *http.Request, u store.User, view, title string) (Data, bool) {
+	q := r.URL.Query()
+	d := Data{User: u, Title: title, View: view, ExamID: q.Get("exam"), ClassID: q.Get("class"), Now: time.Now().Unix()}
+	list, _, err := s.config.Store.Exams(r.Context(), store.ExamFilter{Teacher: u.ID, Limit: 500})
+	if err != nil {
+		s.dbError(w, r, u, err)
+		return d, false
+	}
+	d.Exams = list
+	if d.ExamID == "" && len(list) > 0 {
+		d.ExamID = list[0].ID
+	}
+	if d.ExamID != "" {
+		d.Exam, err = s.config.Store.OwnExam(r.Context(), u.ID, d.ExamID)
+		if err != nil {
+			s.dbError(w, r, u, err)
+			return d, false
+		}
+	}
+	return d, true
+}
+func (s *Server) teacherEntries(w http.ResponseWriter, r *http.Request, u store.User) {
+	q := r.URL.Query()
+	grades := r.URL.Path == "/teacher/grades"
+	view, title := "teacher-registrations", "报名核验"
+	if grades {
+		view, title = "teacher-grades", "成绩管理"
+	}
+	d, ok := s.teacherScope(w, r, u, view, title)
+	if !ok {
+		return
+	}
+	if d.ExamID == "" {
+		s.view(w, r, "teacher", d, 0)
+		return
+	}
+	const size = 8
+	d.Page = number(q.Get("page"), 1, 10000, 1)
+	d.Size = size
+	d.Search = trim(q.Get("q"), 100)
+	d.State = q.Get("state")
+	if d.State != "pending" && d.State != "confirmed" && d.State != "expired" {
+		d.State = ""
+	}
+	if grades {
+		d.State = "confirmed"
+	}
+	summary, err := s.config.Store.Report(r.Context(), u.ID, d.ExamID)
+	if err != nil {
+		s.dbError(w, r, u, err)
+		return
+	}
+	d.Summary = summary
+	filter := store.EntryFilter{Search: d.Search, State: d.State, Limit: size, Offset: (d.Page - 1) * size}
+	if q.Get("export") == "csv" {
+		filter.Limit = 10000
+		filter.Offset = 0
+	}
+	rows, count, err := s.config.Store.Entries(r.Context(), u.ID, d.ExamID, filter)
+	if err != nil {
+		s.dbError(w, r, u, err)
+		return
+	}
+	if q.Get("export") == "csv" {
+		if count > len(rows) {
+			s.fail(w, r, u, 400, "导出范围超过 10000 条，请先缩小筛选范围。")
+			return
+		}
+		out := make([][]string, 0, len(rows))
+		headers := []string{"场次", "报名编号", "学号", "姓名", "状态", "订单金额（分）"}
+		if grades {
+			headers = []string{"场次", "报名编号", "学号", "姓名", "成绩", "发布状态"}
+		}
+		for _, row := range rows {
+			if grades {
+				score := ""
+				if row.Score.Valid {
+					score = strconv.FormatInt(row.Score.Int64, 10)
+				}
+				status := "草稿"
+				if d.Exam.Published > 0 {
+					status = "已发布"
+				}
+				out = append(out, []string{d.ExamID, row.ID, row.StudentNo, row.Name, score, status})
+			} else {
+				out = append(out, []string{d.ExamID, row.ID, row.StudentNo, row.Name, registrationStatus(row.State), strconv.Itoa(row.Fee)})
+			}
+		}
+		csvFile(w, "exam-"+d.ExamID+".csv", headers, out)
+		return
+	}
+	d.Entries, d.Count = rows, count
+	d.Pages, d.Previous, d.Next = pageLinks(r, count, d.Page, size)
+	selection := r.URL.Query()
+	selection.Set("exam", d.ExamID)
+	selection.Set("export", "csv")
+	d.Export = r.URL.Path + "?" + selection.Encode()
+	// The publish action repeats these checks in the database to avoid a race.
+	if grades && d.Exam.Published == 0 && d.Exam.Ends <= d.Now && d.Summary.Confirmed > 0 {
+		if err = s.config.Store.QueryRowContext(r.Context(), "SELECT COUNT(*) FROM registrations r LEFT JOIN grades g ON g.registration_id=r.id WHERE r.exam_id=? AND r.state='confirmed' AND g.registration_id IS NULL", d.ExamID).Scan(&d.Outstanding); err != nil {
+			s.dbError(w, r, u, err)
+			return
+		}
+		d.CanPublish = d.Outstanding == 0 && d.Summary.Registered == d.Summary.Confirmed
+	}
+	s.view(w, r, "teacher", d, 0)
+}
+func (s *Server) saveGrade(w http.ResponseWriter, r *http.Request, u store.User) {
+	exam := r.PostForm.Get("exam")
+	score := number(r.PostForm.Get("score"), 0, 100, -1)
+	if score < 0 {
+		s.fail(w, r, u, 400, "成绩必须在 0–100 分之间。")
+		return
+	}
+	err := s.config.Store.SaveGrade(r.Context(), u.ID, exam, r.PostForm.Get("registration"), score, time.Now())
+	if errors.Is(err, sql.ErrNoRows) {
+		s.fail(w, r, u, 409, "成绩尚未开放录入、已发布或记录不在当前账号范围。")
+		return
+	}
+	if err != nil {
+		s.dbError(w, r, u, err)
+		return
+	}
+	http.Redirect(w, r, "/teacher/grades?exam="+exam, 303)
+}
+func (s *Server) publish(w http.ResponseWriter, r *http.Request, u store.User) {
+	exam := r.PostForm.Get("exam")
+	err := s.config.Store.Publish(r.Context(), u.ID, exam, time.Now())
+	if errors.Is(err, sql.ErrNoRows) {
+		s.fail(w, r, u, 409, "发布前需要考试结束、缴费状态已核对，且所有已缴费考生成绩均已录入。")
+		return
+	}
+	if err != nil {
+		s.dbError(w, r, u, err)
+		return
+	}
+	http.Redirect(w, r, "/teacher/grades?exam="+exam, 303)
+}
+func (s *Server) classScope(w http.ResponseWriter, r *http.Request, u store.User, view, title string) (Data, bool) {
+	d, ok := s.teacherScope(w, r, u, view, title)
+	if !ok {
+		return d, false
+	}
+	classes, err := s.config.Store.Classes(r.Context(), u.ID)
+	if err != nil {
+		s.dbError(w, r, u, err)
+		return d, false
+	}
+	d.Classes = classes
+	if view == "teacher-classes" && d.ClassID == "" && len(classes) > 0 {
+		d.ClassID = strconv.FormatInt(classes[0].ID, 10)
+	}
+	if d.ClassID != "" {
+		for _, c := range classes {
+			if strconv.FormatInt(c.ID, 10) == d.ClassID {
+				d.ClassName = c.Name
+				return d, true
+			}
+		}
+		s.fail(w, r, u, 404, "班级不存在或不在当前账号范围。")
+		return d, false
+	}
+	return d, true
+}
+func (s *Server) classes(w http.ResponseWriter, r *http.Request, u store.User) {
+	d, ok := s.classScope(w, r, u, "teacher-classes", "班级管理")
+	if !ok {
+		return
+	}
+	if d.ExamID != "" && d.ClassID != "" {
+		id, _ := strconv.ParseInt(d.ClassID, 10, 64)
+		d.State = r.URL.Query().Get("state")
+		if d.State != "missing" && d.State != "pending" && d.State != "confirmed" {
+			d.State = ""
+		}
+		rows, err := s.config.Store.ClassEntries(r.Context(), u.ID, id, d.ExamID, d.State)
+		if err != nil {
+			s.dbError(w, r, u, err)
+			return
+		}
+		d.Roster = rows
+		if r.URL.Query().Get("export") == "csv" {
+			out := make([][]string, 0, len(rows))
+			for _, row := range rows {
+				out = append(out, []string{d.ClassName, d.ExamID, row.Number, row.Name, registrationStatus(row.State), row.Registration})
+			}
+			csvFile(w, "class-"+d.ClassID+".csv", []string{"班级", "考试场次", "学号", "姓名", "报名状态", "报名编号"}, out)
+			return
+		}
+		query := r.URL.Query()
+		query.Set("class", d.ClassID)
+		query.Set("exam", d.ExamID)
+		query.Set("export", "csv")
+		d.Export = r.URL.Path + "?" + query.Encode()
+	}
+	s.view(w, r, "teacher", d, 0)
+}
+func (s *Server) saveClass(w http.ResponseWriter, r *http.Request, u store.User) {
+	name := trim(r.PostForm.Get("name"), 90)
+	if name == "" {
+		s.fail(w, r, u, 400, "请填写班级名称。")
+		return
+	}
+	id := int64(number(r.PostForm.Get("class"), 1, 1_000_000_000, 0))
+	if err := s.config.Store.SaveClass(r.Context(), u.ID, id, name); err != nil {
+		if strings.Contains(err.Error(), "UNIQUE constraint") {
+			s.fail(w, r, u, 409, "班级名称已存在。")
+			return
+		}
+		s.dbError(w, r, u, err)
+		return
+	}
+	http.Redirect(w, r, "/teacher/classes", 303)
+}
+func (s *Server) saveMembers(w http.ResponseWriter, r *http.Request, u store.User) {
+	class := int64(number(r.PostForm.Get("class"), 1, 1_000_000_000, 0))
+	var members []store.Member
+	for _, line := range strings.Split(r.PostForm.Get("roster"), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		fields := strings.FieldsFunc(line, func(r rune) bool { return r == ',' || r == '，' || r == '\t' })
+		if len(fields) != 2 || !studentNumber.MatchString(strings.TrimSpace(fields[0])) || strings.TrimSpace(fields[1]) == "" || utf8.RuneCountInString(fields[1]) > 30 {
+			s.fail(w, r, u, 400, "每行填写一个「学号,姓名」。")
+			return
+		}
+		members = append(members, store.Member{Number: strings.TrimSpace(fields[0]), Name: strings.TrimSpace(fields[1])})
+	}
+	if class == 0 || len(members) == 0 || len(members) > 200 {
+		s.fail(w, r, u, 400, "请选择班级，每次录入 1–200 人。")
+		return
+	}
+	if err := s.config.Store.AddMembers(r.Context(), u.ID, class, members); err != nil {
+		s.dbError(w, r, u, err)
+		return
+	}
+	http.Redirect(w, r, "/teacher/classes?class="+strconv.FormatInt(class, 10), 303)
+}
+func (s *Server) statistics(w http.ResponseWriter, r *http.Request, u store.User) {
+	d, ok := s.classScope(w, r, u, "teacher-statistics", "统计导出")
+	if !ok {
+		return
+	}
+	if d.ExamID != "" {
+		id, _ := strconv.ParseInt(d.ClassID, 10, 64)
+		rows, err := s.config.Store.ClassReports(r.Context(), u.ID, id, d.ExamID)
+		if err != nil {
+			s.dbError(w, r, u, err)
+			return
+		}
+		d.Reports = rows
+		if r.URL.Query().Get("export") == "csv" {
+			out := make([][]string, 0, len(rows))
+			for _, row := range rows {
+				out = append(out, []string{d.ExamID, row.Name, strconv.Itoa(row.Size), strconv.Itoa(row.Registered), strconv.Itoa(row.Size - row.Registered), strconv.Itoa(row.Pending), strconv.Itoa(row.Confirmed), strconv.Itoa(row.PaidCents)})
+			}
+			csvFile(w, "statistics-"+d.ExamID+".csv", []string{"考试场次", "班级", "名单人数", "已报名", "未报名", "待缴费", "已缴费", "收款金额（分）"}, out)
+			return
+		}
+		query := r.URL.Query()
+		query.Set("exam", d.ExamID)
+		query.Set("export", "csv")
+		d.Export = r.URL.Path + "?" + query.Encode()
+	}
+	s.view(w, r, "teacher", d, 0)
+}

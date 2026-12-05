@@ -1,0 +1,12 @@
+/data/
+/bin/
+*.db
+*.db-shm
+*.db-wal
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+coverage.out

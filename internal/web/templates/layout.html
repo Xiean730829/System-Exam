@@ -1,0 +1,14 @@
+{{define "layout"}}<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{.Title}} · 校园考务</title><link rel="stylesheet" href="/static/app.css"><script src="/static/app.js" defer></script></head>
+<body>
+<header class="top {{if eq .User.Role "teacher"}}teacher{{end}}">
+  <div class="shell top-inner"><a href="/" class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>校园考务</a>
+  {{if eq .User.Role "student"}}<nav aria-label="学生端"><a href="/student/exams" {{if eq .View "exams"}}aria-current="page"{{end}}>考试报名</a><a href="/student/scores" {{if eq .View "scores"}}aria-current="page"{{end}}>成绩查询</a><a href="/student/registrations" {{if eq .View "mine"}}aria-current="page"{{end}}>我的报名</a><a href="/student/external" {{if eq .View "external"}}aria-current="page"{{end}}>其他考试</a></nav>{{end}}
+  {{if eq .User.Role "teacher"}}<nav aria-label="教师端"><a href="/teacher/exams" {{if eq .View "teacher-exams"}}aria-current="page"{{end}}>场次管理</a><a href="/teacher/registrations" {{if eq .View "teacher-registrations"}}aria-current="page"{{end}}>报名核验</a><a href="/teacher/grades" {{if eq .View "teacher-grades"}}aria-current="page"{{end}}>成绩管理</a><a href="/teacher/classes" {{if eq .View "teacher-classes"}}aria-current="page"{{end}}>班级管理</a><a href="/teacher/statistics" {{if eq .View "teacher-statistics"}}aria-current="page"{{end}}>统计导出</a></nav>{{end}}
+  {{if .User.ID}}<div class="profile"><span>{{.User.Name}}</span><form action="/logout" method="post"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="text-button" type="submit">退出登录</button></form></div>{{end}}</div>
+</header>
+<main class="shell {{if not .User.ID}}guest{{end}}" id="main">{{template "body" .}}</main>
+</body></html>{{end}}
+{{define "pager"}}<div class="pagination"><span class="note">共 {{.Count}} 条 · 第 {{.Page}} / {{.Pages}} 页</span><div class="actions">{{if .Previous}}<a class="btn secondary" data-exam-page-link href="{{.Previous}}">上一页</a>{{else}}<button class="btn secondary" disabled>上一页</button>{{end}}{{if .Next}}<a class="btn secondary" data-exam-page-link href="{{.Next}}">下一页</a>{{else}}<button class="btn secondary" disabled>下一页</button>{{end}}</div></div>{{end}}
+{{define "state-filter"}}<label>报名状态<select name="state"><option value="">全部状态</option><option value="pending" {{if eq .State "pending"}}selected{{end}}>待缴费</option><option value="confirmed" {{if eq .State "confirmed"}}selected{{end}}>已缴费</option><option value="expired" {{if eq .State "expired"}}selected{{end}}>已失效</option></select></label>{{end}}
+{{define "teacher-exam-select"}}<label>考试场次<select name="exam">{{range .Exams}}<option value="{{.ID}}" {{if eq $.ExamID .ID}}selected{{end}}>{{.Title}} · {{date .Starts}} · {{.Region}}</option>{{end}}</select></label>{{end}}

@@ -1,0 +1,11 @@
+{{define "body"}}<section class="panel auth-card">
+ <header><h1>登录校园考务</h1><p class="note">使用已开通的学生或教师账号登录。</p></header>
+ {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+ <form class="form-stack" method="post" action="/login">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <label>登录名<input name="username" maxlength="64" autocomplete="username" required></label>
+  <label>密码<input name="password" type="password" autocomplete="current-password" required></label>
+  <div class="actions"><button type="submit" class="btn">登录</button><a class="text-button" href="/recovery">找回账号</a></div>
+ </form>
+ {{if .Demo}}<p class="note demo">演示账号 student 或 teacher，密码 Classroom-demo-2026!</p>{{end}}
+</section>{{end}}
