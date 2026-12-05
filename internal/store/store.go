@@ -164,7 +164,10 @@ func (s *Store) CleanAuth(ctx context.Context, now time.Time) error {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM sessions WHERE expires_at<=?", now.Unix()); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, "DELETE FROM reset_tokens WHERE expires_at<=?", now.Unix())
+		if _, err := tx.ExecContext(ctx, "DELETE FROM reset_tokens WHERE expires_at<=?", now.Unix()); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, "DELETE FROM registration_codes WHERE expires_at<=?", now.Unix())
 		return err
 	})
 }
@@ -277,22 +280,34 @@ func (s *Store) Regions(ctx context.Context) (map[string][]string, error) {
 	}
 	return data, rows.Err()
 }
-func (s *Store) SeedDemo(ctx context.Context, hash string, now time.Time) error {
+func (s *Store) SeedDemo(ctx context.Context, studentHash, adminHash string, now time.Time) error {
 	return s.Transaction(ctx, func(tx *sql.Tx) error {
+		var mode string
+		if err := tx.QueryRowContext(ctx, "SELECT value FROM settings WHERE key='payment_mode'").Scan(&mode); err != nil {
+			return err
+		}
+		if mode != "mock" {
+			return errors.New("演示账号只适用于模拟数据库")
+		}
 		var count int
 		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM users").Scan(&count); err != nil {
 			return err
 		}
 		if count != 0 {
-			return nil
+			// Keep the seeded teacher's ID so older demo classes, exams and sessions still work.
+			_, err := tx.ExecContext(ctx, `UPDATE users SET username='admin',password_hash=?
+				WHERE username='teacher' AND email='teacher@example.invalid' AND role='teacher'
+				AND EXISTS (SELECT 1 FROM registrations WHERE id='BM-DEMO')
+				AND NOT EXISTS (SELECT 1 FROM users WHERE username='admin')`, adminHash)
+			return err
 		}
-		for _, u := range []User{{Username: "teacher", Name: "周老师", Email: "teacher@example.invalid", Role: "teacher"}, {Username: "student", Name: "林予安", Email: "student@example.invalid", Role: "student", StudentNo: "24010101"}, {Username: "student2", Name: "周妍", Email: "student2@example.invalid", Role: "student", StudentNo: "24010102"}} {
-			if _, err := tx.ExecContext(ctx, "INSERT INTO users(username,name,email,student_no,role,password_hash) VALUES(?,?,?,NULLIF(?,''),?,?)", u.Username, u.Name, u.Email, u.StudentNo, u.Role, hash); err != nil {
+		for _, u := range []User{{Username: "admin", Name: "周老师", Email: "teacher@example.invalid", Role: "teacher", Password: adminHash}, {Username: "student", Name: "林予安", Email: "student@example.invalid", Role: "student", StudentNo: "24010101", Password: studentHash}, {Username: "student2", Name: "周妍", Email: "student2@example.invalid", Role: "student", StudentNo: "24010102", Password: studentHash}} {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO users(username,name,email,student_no,role,password_hash) VALUES(?,?,?,NULLIF(?,''),?,?)", u.Username, u.Name, u.Email, u.StudentNo, u.Role, u.Password); err != nil {
 				return err
 			}
 		}
 		var teacher int64
-		if err := tx.QueryRowContext(ctx, "SELECT id FROM users WHERE username='teacher'").Scan(&teacher); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT id FROM users WHERE username='admin'").Scan(&teacher); err != nil {
 			return err
 		}
 		for i, title := range []string{"大学英语水平测试", "大学英语水平测试", "普通话水平模拟测试", "计算机应用能力测试", "软件设计师模拟考试", "信息检索能力考试", "高等数学应用能力测试", "全国计算机等级模拟考试"} {

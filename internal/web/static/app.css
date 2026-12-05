@@ -145,3 +145,65 @@ tbody tr:last-child td { border-bottom: 0; }
   .class-actions { gap: 0; }
 }
 @media (max-width:370px) { .section-heading .steps { display: none; } .top-inner nav { gap: 4px; } }
+
+.auth-layout { display: grid; grid-template-columns: minmax(0,.94fr) minmax(0,1.06fr); width: min(820px, calc(100vw - 48px)); min-height: 397px; overflow: hidden; box-shadow: 0 19px 60px #132c6620; }
+.auth-cover { position: relative; isolation: isolate; display: flex; align-items: center; padding: 32px; overflow: hidden; color: #fff; background: linear-gradient(138deg,#152b67 1%,#2346af 60%,#4976e8); }
+.auth-cover::before,.auth-cover::after { position: absolute; z-index: -1; content: ""; width: 330px; aspect-ratio: 1; border: 1px solid #b9d4ff48; border-radius: 55px; transform: rotate(-27deg); }
+.auth-cover::before { inset: auto auto -180px 125px; box-shadow: 0 0 0 24px #c3d8ff14,0 0 0 49px #c3d8ff14,0 0 0 74px #c3d8ff14; }
+.auth-cover::after { inset: -223px auto auto -40px; box-shadow: 0 0 0 25px #c3d8ff19,0 0 0 50px #c3d8ff19; }
+.auth-cover-content { position: relative; }
+.auth-cover-brand { display: inline-block; margin-bottom: 13px; color: #dce7ff; font-weight: 680; font-size: 14px; }
+.auth-cover h1 { font-size: clamp(26px, 4vw, 38px); line-height: 1.26; letter-spacing: .02em; }
+.auth-cover p { margin-top: 12px; color: #edf3ff; font-size: 14px; }
+.auth-pane { min-width: 0; padding: 27px 30px; }
+.auth-pane header { margin-bottom: 13px; }
+.auth-pane header h2 { font-size: 23px; }
+.auth-pane header p { margin-top: 4px; overflow-wrap: anywhere; }
+.auth-form { margin-top: 12px; }
+.auth-form input { height: 40px; }
+.auth-form > .auth-submit { width: 100%; min-height: 40px; }
+.auth-links { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-top: 7px; }
+.auth-links .text-button { padding-inline: 0; }
+.demo-accounts { display: grid; gap: 3px; color: #344967; font-size: 12px; }
+.demo-accounts code { color: #183b94; overflow-wrap: anywhere; }
+.register-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 9px; }
+.register-username { grid-column: 1 / -1; }
+
+.exam-themed { --exam-wash: #edf1f8; --exam-mark: #22396318; background-image: linear-gradient(135deg, #fff 12%, var(--exam-wash) 100%); position: relative; isolation: isolate; overflow: hidden; }
+.theme-cet { --exam-wash: #e9edff; --exam-mark: #3f4baa2c; }
+.theme-ncre { --exam-wash: #e2f1ff; --exam-mark: #17669d22; }
+.theme-mandarin { --exam-wash: #f9e9df; --exam-mark: #833f201f; }
+.theme-computing { --exam-wash: #e0f2ee; --exam-mark: #127e6820; }
+.theme-software { --exam-wash: #ece7fd; --exam-mark: #633eaf23; }
+.theme-math { --exam-wash: #f9f0d9; --exam-mark: #78581b25; }
+.theme-build { --exam-wash: #faeadb; --exam-mark: #944f2324; }
+.exam-watermark { pointer-events: none; position: absolute; z-index: -1; right: 12%; bottom: -19px; color: var(--exam-mark); font-size: 62px; font-weight: 900; letter-spacing: .035em; line-height: 1.08; white-space: nowrap; transform: rotate(-9deg); }
+.exam-row .exam-watermark { right: 49%; }
+.exam-row.exam-themed .row-action { border-color: #c6d2e3; }
+.exam-row.exam-themed:hover { background-image: linear-gradient(135deg, #f8faff, var(--exam-wash)); }
+.exam-detail { overflow: hidden; }
+.exam-banner { padding: 16px; min-height: 97px; }
+.exam-banner p { margin-top: 4px; font-size: 16px; font-weight: 700; }
+.exam-banner .exam-watermark { right: 5%; bottom: -14px; font-size: clamp(62px,11vw,113px); }
+.exam-detail dl { margin-top: 0; }
+.catalog-card .exam-watermark { right: 5%; font-size: 79px; }
+@media (max-width:680px) {
+  .auth-layout { width: min(420px,calc(100vw - 24px)); grid-template-columns: minmax(0,1fr); }
+  .auth-cover { padding: 15px 20px; }
+  .auth-cover h1 { font-size: 24px; }
+  .auth-cover h1 br { display: none; }
+  .auth-cover-brand { margin-bottom: 3px; font-size: 12px; }
+  .auth-cover p { margin-top: 3px; font-size: 12px; }
+  .auth-pane { padding: 16px 20px; }
+  .exam-watermark { right: 1%; font-size: 52px; }
+  .exam-row .exam-watermark { right: 30%; }
+}
+.theme-cet .exam-watermark {
+  width: 110px;
+  aspect-ratio: 92 / 56;
+  font-size: 0;
+  bottom: -8px;
+  background: var(--exam-mark);
+  mask: url("/static/cet-emblem.png") center / contain no-repeat;
+}
+.exam-banner.theme-cet .exam-watermark { width: 182px; bottom: -11px; }

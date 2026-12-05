@@ -65,6 +65,8 @@ type Data struct {
 	Summary                                                                                            store.ExamReport
 	Outstanding                                                                                        int
 	Token                                                                                              string
+	Email, Username, DisplayName, DemoCode                                                             string
+	RegistrationAvailable, VerifyEmail                                                                 bool
 }
 type action func(http.ResponseWriter, *http.Request, store.User)
 
@@ -105,11 +107,12 @@ func New(c Config) (http.Handler, error) {
 			return make([]int, size-length)
 		},
 		"lenRoster": func(r store.ClassReport) int { return r.Size - r.Registered },
+		"examTheme": examThemeFor,
 	}).ParseFS(assets, "templates/layout.html")
 	if err != nil {
 		return nil, err
 	}
-	for _, page := range []string{"login", "recovery", "exams", "exam", "mine", "pay", "scores", "external", "teacher", "error"} {
+	for _, page := range []string{"login", "register", "recovery", "exams", "exam", "mine", "pay", "scores", "external", "teacher", "error"} {
 		t, err := base.Clone()
 		if err != nil {
 			return nil, err
@@ -129,6 +132,9 @@ func New(c Config) (http.Handler, error) {
 	mux.HandleFunc("GET /{$}", s.root)
 	mux.HandleFunc("GET /login", s.loginPage)
 	mux.HandleFunc("POST /login", s.login)
+	mux.HandleFunc("GET /register", s.registerPage)
+	mux.HandleFunc("POST /register/code", s.sendRegistrationCode)
+	mux.HandleFunc("POST /register", s.register)
 	mux.HandleFunc("POST /logout", s.protect("", s.logout))
 	mux.HandleFunc("GET /recovery", s.recovery)
 	mux.HandleFunc("POST /recovery", s.requestRecovery)
@@ -184,7 +190,8 @@ func (s *Server) headers(next http.Handler) http.Handler {
 }
 func (s *Server) view(w http.ResponseWriter, r *http.Request, page string, d Data, status int) {
 	d.CSRF = s.cookies.CSRF(w, r)
-	d.Demo = s.config.Demo
+	d.Demo = s.demoMode()
+	d.RegistrationAvailable = s.registrationAvailable()
 	d.MockPayment = s.config.Payments.Mode == "mock"
 	d.Secure = s.cookies.Secure
 	if d.Now == 0 {
@@ -274,7 +281,11 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, home(u.Role), 303)
 		return
 	}
-	s.view(w, r, "login", Data{Title: "登录"}, 0)
+	d := Data{Title: "登录"}
+	if r.URL.Query().Get("registered") == "1" {
+		d.Message = "学生账号已创建，请登录。"
+	}
+	s.view(w, r, "login", d, 0)
 }
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	if !s.cookies.Check(w, r) {
@@ -293,7 +304,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		hash = user.Password
 	}
-	valid := auth.VerifyPassword(r.PostForm.Get("password"), hash)
+	password := r.PostForm.Get("password")
+	valid := auth.VerifyPassword(password, hash)
+	if !valid && s.demoMode() && name == "admin" {
+		valid = auth.VerifyDemoAdminPassword(password, hash)
+	}
 	if err != nil || !valid {
 		s.view(w, r, "login", Data{Title: "登录", Error: "账号或密码错误。"}, 401)
 		return

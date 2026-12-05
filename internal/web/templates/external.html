@@ -2,7 +2,7 @@
 {{if .Regions}}<form class="panel filters" method="get"><label>意向地区<select name="region"><option value="">未选择地区</option>{{range .Regions}}<option {{if eq $.Region .}}selected{{end}}>{{.}}</option>{{end}}</select></label><button class="btn secondary">确认地区</button></form>{{end}}
 {{if .Region}}<p class="note secondary-actions">意向地区为 {{.Region}}。打开官网后，按该地区的公告选择考区。</p>{{end}}
 <div class="catalog secondary-actions">
-<article class="panel pad"><h2>全国计算机等级考试</h2><p class="note">中国教育考试网</p><a class="btn secondary" href="https://ncre-bm.neea.cn/" target="_blank" rel="noopener noreferrer">前往官方入口</a></article>
-<article class="panel pad"><h2>计算机软件资格考试（软考）</h2><p class="note">中国计算机技术职业资格网</p><a class="btn secondary" href="https://www.ruankao.org.cn/" target="_blank" rel="noopener noreferrer">前往官方入口</a></article>
-<article class="panel pad"><h2>一级建造师职业资格考试</h2><p class="note">中国人事考试网</p><a class="btn secondary" href="https://www.cpta.com.cn/" target="_blank" rel="noopener noreferrer">前往官方入口</a></article>
+{{$theme := examTheme "全国计算机等级考试"}}<article class="panel pad exam-themed catalog-card theme-{{$theme.Class}}"><span class="exam-watermark" aria-hidden="true">{{$theme.Mark}}</span><h2>全国计算机等级考试</h2><p class="note">中国教育考试网</p><a class="btn secondary" href="https://ncre-bm.neea.cn/" target="_blank" rel="noopener noreferrer">前往官方入口</a></article>
+{{$theme := examTheme "计算机软件资格考试（软考）"}}<article class="panel pad exam-themed catalog-card theme-{{$theme.Class}}"><span class="exam-watermark" aria-hidden="true">{{$theme.Mark}}</span><h2>计算机软件资格考试（软考）</h2><p class="note">中国计算机技术职业资格网</p><a class="btn secondary" href="https://www.ruankao.org.cn/" target="_blank" rel="noopener noreferrer">前往官方入口</a></article>
+{{$theme := examTheme "一级建造师职业资格考试"}}<article class="panel pad exam-themed catalog-card theme-{{$theme.Class}}"><span class="exam-watermark" aria-hidden="true">{{$theme.Mark}}</span><h2>一级建造师职业资格考试</h2><p class="note">中国人事考试网</p><a class="btn secondary" href="https://www.cpta.com.cn/" target="_blank" rel="noopener noreferrer">前往官方入口</a></article>
 </div>{{end}}

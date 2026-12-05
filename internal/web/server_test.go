@@ -30,7 +30,11 @@ func TestPrivateEnrollmentFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = db.SeedDemo(ctx, hash, time.Now()); err != nil {
+	adminHash, err := auth.HashDemoAdminPassword()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.SeedDemo(ctx, hash, adminHash, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewUnstartedServer(nil)
@@ -86,9 +90,9 @@ func TestPrivateEnrollmentFlow(t *testing.T) {
 		}
 		return m[1]
 	}
-	login := func(c *http.Client, name, home string) {
+	login := func(c *http.Client, name, password, home string) {
 		t.Helper()
-		f := url.Values{"csrf": {csrf(req(c, "/login", nil))}, "username": {name}, "password": {"Classroom-demo-2026!"}}
+		f := url.Values{"csrf": {csrf(req(c, "/login", nil))}, "username": {name}, "password": {password}}
 		r := req(c, "/login", f)
 		if r.status != 303 || r.location != home {
 			t.Fatalf("登录跳转失败: %+v", r)
@@ -100,9 +104,9 @@ func TestPrivateEnrollmentFlow(t *testing.T) {
 	if r := req(student, "/student/exams", nil); r.location != "/login" {
 		t.Fatalf("匿名请求未要求登录: %+v", r)
 	}
-	login(student, "student", "/student/exams")
-	login(teacher, "teacher", "/teacher/exams")
-	login(other, "student2", "/student/exams")
+	login(student, "student", "Classroom-demo-2026!", "/student/exams")
+	login(teacher, "admin", auth.DemoAdminPassword, "/teacher/exams")
+	login(other, "student2", "Classroom-demo-2026!", "/student/exams")
 	if r := req(student, "/teacher/classes", nil); r.status != 403 {
 		t.Fatalf("学生可访问教师页: %d", r.status)
 	}
@@ -115,7 +119,7 @@ func TestPrivateEnrollmentFlow(t *testing.T) {
 	}
 	detail := req(student, "/student/exams/EX-2601", nil)
 	r := req(student, "/student/exams/EX-2601/register", url.Values{"csrf": {csrf(detail)}})
-	if r.status != 303 || !strings.HasPrefix(r.location, "/student/pay/EXAM") {
+	if r.status != 303 || !strings.Contains(detail.body, "theme-cet") || !strings.HasPrefix(r.location, "/student/pay/EXAM") {
 		t.Fatalf("报名失败: %+v", r)
 	}
 	pay := r.location
@@ -145,6 +149,37 @@ func TestPrivateEnrollmentFlow(t *testing.T) {
 	}
 	if r = req(student, "/student/scores?exam=EX-2608", nil); r.status != 200 || !strings.Contains(r.body, "92 分") {
 		t.Fatalf("查分错误: %+v", r)
+	}
+	reg := client()
+	regForm := req(reg, "/register", nil)
+	regToken := csrf(regForm)
+	sent := req(reg, "/register/code", url.Values{"csrf": {regToken}, "email": {"candidate@example.invalid"}})
+	code := regexp.MustCompile(`data-demo-code>([0-9]{6})<`).FindStringSubmatch(sent.body)
+	if sent.status != 200 || len(code) != 2 {
+		t.Fatalf("演示邮箱验证码未生成: %+v", sent)
+	}
+	fields := url.Values{"csrf": {regToken}, "email": {"candidate@example.invalid"}, "code": {code[1]},
+		"name": {"新考生"}, "username": {"candidate"}, "password": {"Classroom-student-123!"}, "confirm": {"Classroom-student-123!"},
+		"role": {"teacher"}, "student_no": {"24010103"}}
+	outsider := client()
+	fields.Set("csrf", csrf(req(outsider, "/register", nil)))
+	if r = req(outsider, "/register", fields); r.status != 400 {
+		t.Fatalf("验证码可以跨浏览器使用: %d", r.status)
+	}
+	fields.Set("csrf", regToken)
+	if r = req(reg, "/register", fields); r.status != 303 || r.location != "/login?registered=1" {
+		t.Fatalf("邮箱注册失败: %+v", r)
+	}
+	if r = req(reg, "/register", fields); r.status != 400 {
+		t.Fatalf("验证码重复使用: %d", r.status)
+	}
+	candidate, err := db.UserByUsername(ctx, "candidate")
+	if err != nil || candidate.Role != "student" || candidate.StudentNo == "24010103" || !strings.HasPrefix(candidate.StudentNo, "R-") {
+		t.Fatalf("自注册用户角色或考生编号有误: %v", err)
+	}
+	login(reg, "candidate", "Classroom-student-123!", "/student/exams")
+	if r = req(reg, "/teacher/classes", nil); r.status != 403 {
+		t.Fatalf("新用户可进入教师端: %d", r.status)
 	}
 	logout := req(student, "/logout", url.Values{"csrf": {token}})
 	if logout.status != 303 || req(student, pay, nil).location != "/login" {

@@ -10,11 +10,12 @@
 go run ./cmd/system-exam -demo
 ~~~
 
-在浏览器打开 http://127.0.0.1:8080。演示账号为学生 student、student2 和教师 teacher，三个账号的演示密码均为 Classroom-demo-2026!。账号和场次仅在空的模拟数据库中写入一次，默认保存在 data/mock.db。
+在浏览器打开 http://127.0.0.1:8080。教师端用 `admin` / `admin123`，学生端用 `student` 或 `student2` / `Classroom-demo-2026!`。默认数据库为 `data/mock.db`。旧演示库的教师账号升级为 `admin`，已有班级、场次和报名记录继续可用。演示密码仅限 `-demo` 启动。
 
 - 学生登录后可以按地区、考点、月份查找场次，确认报名并完成模拟缴费。
 - 教师可以选择对应场次核验订单，编辑班级、批量录入学生、筛出未报名学生并导出记录。演示学生可查询已发布的 92 分。
 - 其他考试提供全国计算机等级考试、软考和一级建造师的官方入口。报名与缴费在对应官方平台完成。
+- CET 水印取自教育部教育考试院发布的[报名流程截图](https://resource.neea.edu.cn/project/CET/News/RegisterFlow.pdf?v=261.1)，用于课设中的考试主题识别。
 
 ## 微信 Native 真实支付
 
@@ -40,9 +41,11 @@ $env:WECHAT_API_V3_KEY = Read-Host "输入 APIv3 密钥" -MaskInput
 
 微信模式默认单笔上限 100 分。创建一个 0.01 元测试场次后，从学生账号生成付款二维码，核对收款方和金额，再用微信确认付款。成功后在学生订单和教师统计里核对同一笔交易。微信真实支付涉及商户权限、真实密钥和可访问的通知地址。[Native 下单与查单](https://pay.wechatpay.cn/doc/v3/merchant/4012791891) · [支付成功通知](https://pay.wechatpay.cn/doc/v3/merchant/4012791882)
 
-## 创建内部账号与账号找回
+## 学生注册、内部账号与账号找回
 
-应用提供内部账号创建命令。教师账号不填学号。学生学号用于与教师导入的班级名单关联。
+登录页提供邮箱验证码注册。用 `-demo` 启动且未配置 SMTP 时，验证码直接显示在注册页面。注册验证码 10 分钟有效，同邮箱 60 秒后可重发，每个验证码最多尝试 5 次。
+
+自助注册创建学生账号并分配考生编号。涉及校内学号和教师端权限的账号由考务人员创建。教师账号不填学号，内部学生学号用于与教师导入的班级名单关联。
 
 ~~~powershell
 $env:EXAM_NEW_PASSWORD = Read-Host "输入至少 12 字节的新密码" -MaskInput
@@ -52,7 +55,7 @@ Remove-Item Env:EXAM_NEW_PASSWORD
 go run ./cmd/system-exam
 ~~~
 
-账号邮箱由开通者录入。需要发送账号找回邮件时，配置 EXAM_SMTP_ADDR、EXAM_SMTP_USER、EXAM_SMTP_PASSWORD 和 EXAM_SMTP_FROM。SMTP 使用 TLS。找回邮件包含登录名和 20 分钟有效的一次性重置链接，重置后撤销该账号的旧登录会话。
+配置 EXAM_SMTP_ADDR、EXAM_SMTP_USER、EXAM_SMTP_PASSWORD 和 EXAM_SMTP_FROM 后，注册验证码和账号找回邮件通过 SMTP TLS 发送。找回邮件包含登录名和 20 分钟有效的一次性重置链接，重置后撤销该账号的旧登录会话。
 
 ## 验证
 

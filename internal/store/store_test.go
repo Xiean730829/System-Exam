@@ -129,7 +129,7 @@ func TestExpiredOrderReleasesSeatAndRetries(t *testing.T) {
 	}
 	defer s.DB.Close()
 	now := time.Now()
-	if err = s.SeedDemo(ctx, "hash", now); err != nil {
+	if err = s.SeedDemo(ctx, "hash", "admin-hash", now); err != nil {
 		t.Fatal(err)
 	}
 	first, err := s.Enroll(ctx, 2, "EX-2601", "mock", now)

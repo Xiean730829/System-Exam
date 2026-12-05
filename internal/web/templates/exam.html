@@ -1,7 +1,7 @@
 {{define "body"}}
 <header class="section-heading"><div><h1>确认报名</h1><p class="note">{{.Exam.Title}}</p></div><ol class="steps"><li>查找场次</li><li aria-current="step">确认报名</li><li>缴费</li></ol></header>
-<section class="panel pad narrow"><h2>场次信息</h2>
+{{$theme := examTheme .Exam.Title}}<section class="panel narrow exam-detail"><div class="exam-themed exam-banner theme-{{$theme.Class}}"><span class="exam-watermark" aria-hidden="true">{{$theme.Mark}}</span><h2>场次信息</h2><p>{{.Exam.Title}}</p></div><div class="pad">
  <dl><dt>考生</dt><dd>{{.User.Name}}</dd><dt>考试时间</dt><dd>{{dateTime .Exam.Starts}}–{{clock .Exam.Ends}}</dd><dt>考试地点</dt><dd>{{.Exam.Region}} · {{.Exam.Venue}} · {{.Exam.Room}}</dd><dt>报名截止</dt><dd>{{dateTime .Exam.Closes}}</dd><dt>报名费</dt><dd>¥{{money .Exam.Fee}}</dd><dt>场次状态</dt><dd>{{examStatus .Exam .Now}}</dd></dl>
  <form class="actions" method="post" action="/student/exams/{{.Exam.ID}}/register"><input type="hidden" name="csrf" value="{{.CSRF}}">
  <button class="btn" type="submit" {{if or (lt .Now .Exam.Opens) (ge .Now .Exam.Closes) (le .Exam.Remaining 0)}}disabled{{end}}>确认报名并去缴费</button><a class="btn secondary" href="/student/exams">返回场次</a></form>
-</section>{{end}}
+</div></section>{{end}}

@@ -15,6 +15,11 @@ CREATE TABLE IF NOT EXISTS reset_tokens (
  expires_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS reset_expiry ON reset_tokens(expires_at);
+CREATE TABLE IF NOT EXISTS registration_codes (
+ email TEXT PRIMARY KEY COLLATE NOCASE, code_hash TEXT NOT NULL,
+ issued_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS registration_code_expiry ON registration_codes(expires_at);
 CREATE TABLE IF NOT EXISTS exams (
  id TEXT PRIMARY KEY, teacher_id INTEGER NOT NULL REFERENCES users(id), title TEXT NOT NULL,
  region TEXT NOT NULL, venue TEXT NOT NULL, room TEXT NOT NULL, starts_at INTEGER NOT NULL,

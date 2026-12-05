@@ -32,7 +32,7 @@ func NewMailer(address, user, password, from string) (*Mailer, error) {
 	}
 	return &Mailer{address, user, password, from, make(chan struct{}, 2)}, nil
 }
-func (m *Mailer) send(ctx context.Context, to, message string) error {
+func (m *Mailer) send(ctx context.Context, to, subject, message string) error {
 	recipient, err := mail.ParseAddress(to)
 	if err != nil || recipient.Address != to || strings.ContainsAny(to, "\r\n") {
 		return errors.New("收件地址无效")
@@ -76,7 +76,7 @@ func (m *Mailer) send(ctx context.Context, to, message string) error {
 	if err != nil {
 		return err
 	}
-	if _, err = fmt.Fprintf(body, "From: %s\r\nTo: %s\r\nSubject: System Exam account recovery\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n%s\r\n", m.From, to, message); err != nil {
+	if _, err = fmt.Fprintf(body, "From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n%s\r\n", m.From, to, subject, message); err != nil {
 		return err
 	}
 	if err = body.Close(); err != nil {
@@ -114,7 +114,7 @@ func (s *Server) requestRecovery(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				message := "你的考务登录名：" + u.Username + "\r\n\r\n需要设置新密码时，请在 20 分钟内访问以下链接：\r\n" + s.config.Origin + "/reset?token=" + token
-				if err = sender.send(ctx, u.Email, message); err != nil {
+				if err = sender.send(ctx, u.Email, "System Exam account recovery", message); err != nil {
 					s.config.Logger.Warn("恢复邮件发送失败")
 				}
 			}()
