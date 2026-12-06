@@ -1,0 +1,31 @@
+{{define "body"}}
+<header class="section-heading"><div><h1>{{if .Exam.Published}}成绩发布记录{{else}}成绩发布核对{{end}}</h1><p class="note">{{.Exam.Title}} · {{fullDate .Exam.Starts}} · {{.Exam.Venue}}</p></div><a class="btn secondary" href="/teacher/grades?exam={{.ExamID}}">返回成绩名单</a></header>
+<div class="metrics">
+ <div class="panel"><span>报名已确认</span><strong>{{.GradeRelease.Confirmed}} 人</strong></div>
+ <div class="panel"><span>已录入成绩</span><strong>{{.GradeRelease.Graded}} 人</strong></div>
+ <div class="panel"><span>待核对缴费</span><strong>{{.GradeRelease.Pending}} 笔</strong></div>
+</div>
+<section class="panel pad release-panel">
+ {{if .Message}}<p class="error" role="status">{{.Message}}</p>{{end}}
+ {{if .Exam.Published}}<h2>已发布</h2><p class="note">发布时间 {{fullDate .Exam.Published}}。学生可以查询本人结果。</p>
+ {{else if .CanPublish}}<h2>确认发布 {{.GradeRelease.Graded}} 名考生的成绩</h2><p class="note">发布后学生可立即查分，该场次成绩将锁定。若名单或成绩发生变动，需要重新核对。</p>
+ <form class="actions secondary-actions" method="post" action="/teacher/publish">
+  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="exam" value="{{.ExamID}}">
+  <input type="hidden" name="revision" value="{{.GradeRelease.Revision}}"><input type="hidden" name="review" value="{{.ReviewToken}}">
+  <button class="btn">确认发布成绩</button>
+ </form>
+ {{else}}<h2>尚未满足发布条件</h2>
+ <ul class="note release-checks">
+  {{if gt .Exam.Ends .Now}}<li>考试将在 {{fullDate .Exam.Ends}} 结束。</li>{{end}}
+  {{if gt .GradeRelease.Pending 0}}<li>还有 {{.GradeRelease.Pending}} 笔缴费状态待核对。</li>{{end}}
+  {{if gt .Outstanding 0}}<li>还有 {{.Outstanding}} 名考生的成绩待录入。</li>{{end}}
+  {{if eq .GradeRelease.Confirmed 0}}<li>当前没有已确认报名的考生。</li>{{end}}
+ </ul>{{end}}
+</section>
+<section class="panel pad secondary-actions">
+ <div class="panel-title"><h2>最近操作</h2><span class="note">本场次 · 最近 12 条</span></div>
+ {{if .GradeAudit}}<div class="table-scroll"><table class="grade-event-table"><thead><tr><th>时间</th><th>操作</th><th>报名编号</th></tr></thead><tbody>
+ {{range .GradeAudit}}<tr><td>{{fullDate .Occurred}}</td><td>{{if eq .Action "grades_published"}}发布成绩{{else}}保存成绩{{end}}</td><td>{{if .Registration}}{{.Registration}}{{else}}整场发布{{end}}</td></tr>{{end}}
+ </tbody></table></div>{{else}}<p class="note">暂无操作记录。</p>{{end}}
+</section>
+{{end}}

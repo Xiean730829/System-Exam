@@ -54,6 +54,14 @@ CREATE TABLE IF NOT EXISTS grades (
  registration_id TEXT PRIMARY KEY REFERENCES registrations(id), score INTEGER NOT NULL CHECK(score BETWEEN 0 AND 100),
  updated_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS grade_activity (
+ id INTEGER PRIMARY KEY, exam_id TEXT NOT NULL REFERENCES exams(id),
+ teacher_id INTEGER NOT NULL REFERENCES users(id), registration_id TEXT REFERENCES registrations(id),
+ action TEXT NOT NULL CHECK(action IN ('grade_saved','grades_published')), occurred_at INTEGER NOT NULL,
+ CHECK((action='grade_saved' AND registration_id IS NOT NULL) OR
+       (action='grades_published' AND registration_id IS NULL))
+);
+CREATE INDEX IF NOT EXISTS grade_activity_exam ON grade_activity(exam_id,id DESC);
 CREATE TABLE IF NOT EXISTS classes (
  id INTEGER PRIMARY KEY, teacher_id INTEGER NOT NULL REFERENCES users(id), name TEXT NOT NULL,
  UNIQUE(teacher_id,name)

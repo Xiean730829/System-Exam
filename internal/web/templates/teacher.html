@@ -23,8 +23,8 @@
 <section class="panel pad">
 {{if eq .View "teacher-grades"}}
  <div class="panel-title"><h2>成绩名单</h2>
- {{if .Exam.Published}}<span class="badge">已发布</span>
- {{else}}<form action="/teacher/publish" method="post"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="exam" value="{{.ExamID}}"><button type="submit" class="btn" {{if not .CanPublish}}disabled{{end}}>发布成绩</button></form>{{end}}</div>
+ <div class="actions">{{if .Exam.Published}}<span class="badge">已发布</span><a class="btn secondary" href="/teacher/grade-review?exam={{.ExamID}}">发布记录</a>
+ {{else}}<a class="btn {{if not .CanPublish}}secondary{{end}}" href="/teacher/grade-review?exam={{.ExamID}}">核对与发布</a>{{end}}</div></div>
  {{if and (not .Exam.Published) (gt .Outstanding 0)}}<p class="note">待录入 {{.Outstanding}} 人。</p>{{end}}{{if and (not .Exam.Published) (gt .Summary.Registered .Summary.Confirmed) (le .Exam.Ends .Now)}}<p class="note">仍有待核对的缴费订单，处理后可发布成绩。</p>{{end}}
 {{else}}<div class="panel-title"><h2>报名记录</h2><a class="btn secondary" href="/teacher/grades?exam={{.ExamID}}">查看该场成绩</a></div>{{end}}
 <div class="table-scroll"><table><thead><tr><th>考生</th><th>学号</th><th>报名编号</th><th>{{if eq .View "teacher-grades"}}成绩{{else}}缴费状态{{end}}</th><th>{{if eq .View "teacher-grades"}}操作{{else}}订单金额{{end}}</th></tr></thead><tbody>

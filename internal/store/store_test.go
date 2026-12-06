@@ -98,7 +98,7 @@ func TestSeatOrderAndGradeTransactions(t *testing.T) {
 		t.Fatalf("重复入账或已付订单被关闭: %+v %v", report, err)
 	}
 	later := now.Add(4 * time.Hour)
-	if err = db.Publish(ctx, 3, e.ID, later); !errors.Is(err, sql.ErrNoRows) {
+	if err = db.Publish(ctx, 3, e.ID, 0, later); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("未录入即发布: %v", err)
 	}
 	if err = db.SaveGrade(ctx, 4, e.ID, order.Registration, 90, later); !errors.Is(err, sql.ErrNoRows) {
@@ -111,8 +111,22 @@ func TestSeatOrderAndGradeTransactions(t *testing.T) {
 	if err != nil || score.Score.Valid {
 		t.Fatalf("成绩草稿已对学生可见: %v", err)
 	}
-	if err = db.Publish(ctx, 3, e.ID, later); err != nil {
+	release, err := db.GradeRelease(ctx, 3, e.ID)
+	if err != nil || release.Revision == 0 || release.Graded != 1 {
+		t.Fatalf("发布核对统计不正确: %+v %v", release, err)
+	}
+	if err = db.Publish(ctx, 3, e.ID, 0, later); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("过期版本可发布: %v", err)
+	}
+	if err = db.Publish(ctx, 3, e.ID, release.Revision, later); err != nil {
 		t.Fatal(err)
+	}
+	events, err := db.GradeEvents(ctx, 3, e.ID)
+	if err != nil || len(events) != 2 || events[0].Action != "grades_published" || events[1].Registration != order.Registration {
+		t.Fatalf("成绩审计记录缺失: %+v %v", events, err)
+	}
+	if events, err = db.GradeEvents(ctx, 4, e.ID); err != nil || len(events) != 0 {
+		t.Fatalf("其他教师可读取审计记录: %+v %v", events, err)
 	}
 	score, err = db.Score(ctx, order.StudentID, e.ID, order.Registration)
 	if err != nil || !score.Score.Valid || score.Score.Int64 != 92 {

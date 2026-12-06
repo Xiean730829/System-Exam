@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
-	"time"
 )
 
 type ExamReport struct{ Registered, Confirmed, PaidCents int }
@@ -55,16 +54,6 @@ func (s *Store) Entries(ctx context.Context, teacher int64, exam string, f Entry
 		out = append(out, e)
 	}
 	return out, count, rows.Err()
-}
-func (s *Store) SaveGrade(ctx context.Context, teacher int64, exam, registration string, score int, now time.Time) error {
-	result, err := s.ExecContext(ctx, "INSERT INTO grades SELECT r.id,?,? FROM registrations r JOIN exams e ON e.id=r.exam_id WHERE r.id=? AND e.id=? AND e.teacher_id=? AND r.state='confirmed' AND e.ends_at<=? AND e.published_at IS NULL ON CONFLICT(registration_id) DO UPDATE SET score=excluded.score,updated_at=excluded.updated_at",
-		score, now.Unix(), registration, exam, teacher, now.Unix())
-	return requireChange(result, err)
-}
-func (s *Store) Publish(ctx context.Context, teacher int64, exam string, now time.Time) error {
-	result, err := s.ExecContext(ctx, "UPDATE exams SET published_at=? WHERE id=? AND teacher_id=? AND ends_at<=? AND published_at IS NULL AND NOT EXISTS (SELECT 1 FROM registrations WHERE exam_id=exams.id AND state='pending') AND EXISTS (SELECT 1 FROM registrations WHERE exam_id=exams.id AND state='confirmed') AND NOT EXISTS (SELECT 1 FROM registrations r LEFT JOIN grades g ON g.registration_id=r.id WHERE r.exam_id=exams.id AND r.state='confirmed' AND g.registration_id IS NULL)",
-		now.Unix(), exam, teacher, now.Unix())
-	return requireChange(result, err)
 }
 
 type Member struct{ Number, Name string }

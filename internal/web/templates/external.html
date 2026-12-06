@@ -1,8 +1,15 @@
-{{define "body"}}<header class="section-heading"><div><h1>其他考试</h1><p class="note">在主管机构的官方平台完成报名和缴费。</p></div></header>
-{{if .Regions}}<form class="panel filters" method="get"><label>意向地区<select name="region"><option value="">未选择地区</option>{{range .Regions}}<option {{if eq $.Region .}}selected{{end}}>{{.}}</option>{{end}}</select></label><button class="btn secondary">确认地区</button></form>{{end}}
-{{if .Region}}<p class="note secondary-actions">意向地区为 {{.Region}}。打开官网后，按该地区的公告选择考区。</p>{{end}}
-<div class="catalog secondary-actions">
-{{$theme := examTheme "全国计算机等级考试"}}<article class="panel pad exam-themed catalog-card theme-{{$theme.Class}}"><span class="exam-watermark" aria-hidden="true">{{$theme.Mark}}</span><h2>全国计算机等级考试</h2><p class="note">中国教育考试网</p><a class="btn secondary" href="https://ncre-bm.neea.cn/" target="_blank" rel="noopener noreferrer">前往官方入口</a></article>
-{{$theme := examTheme "计算机软件资格考试（软考）"}}<article class="panel pad exam-themed catalog-card theme-{{$theme.Class}}"><span class="exam-watermark" aria-hidden="true">{{$theme.Mark}}</span><h2>计算机软件资格考试（软考）</h2><p class="note">中国计算机技术职业资格网</p><a class="btn secondary" href="https://www.ruankao.org.cn/" target="_blank" rel="noopener noreferrer">前往官方入口</a></article>
-{{$theme := examTheme "一级建造师职业资格考试"}}<article class="panel pad exam-themed catalog-card theme-{{$theme.Class}}"><span class="exam-watermark" aria-hidden="true">{{$theme.Mark}}</span><h2>一级建造师职业资格考试</h2><p class="note">中国人事考试网</p><a class="btn secondary" href="https://www.cpta.com.cn/" target="_blank" rel="noopener noreferrer">前往官方入口</a></article>
+{{define "body"}}
+<header class="section-heading"><div><h1>其他考试</h1><p class="note">查找考试官网，核对报考条件、考区和报名时间。</p></div></header>
+<form class="panel filters official-filters" method="get" action="/student/external">
+ <label>考试关键词<input name="q" type="search" maxlength="30" value="{{.Search}}" placeholder="如 CET、软考"></label>
+ <label>考试类别<select name="category"><option value="">全部类别</option>{{range (categories)}}<option {{if eq . $.State}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+ <label>意向考区<select name="region"><option value="">请选择省份</option>{{range .Regions}}<option {{if eq . $.Region}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+ <div class="actions"><button class="btn">筛选考试</button><a class="btn secondary" href="/student/external">重置</a></div>
+</form>
+<div class="catalog">
+ {{range .OfficialExams}}{{$theme := examTheme .Title}}<article class="panel pad exam-themed catalog-card theme-{{$theme.Class}}">
+  <span class="exam-watermark" aria-hidden="true">{{$theme.Mark}}</span>
+  <span class="note">{{.Category}} · {{.Organizer}}</span><h2>{{.Title}}</h2><p class="note">{{.Summary}}</p>
+  <div class="actions"><a class="btn" href="/student/external/{{.ID}}/signup{{if $.Region}}?region={{$.Region}}{{end}}">报名入口</a><a class="btn secondary" href="/student/external/{{.ID}}/guide{{if $.Region}}?region={{$.Region}}{{end}}">官网公告</a></div>
+ </article>{{else}}<p class="panel pad catalog-empty">没有匹配的考试。试试调整关键词或类别。</p>{{end}}
 </div>{{end}}

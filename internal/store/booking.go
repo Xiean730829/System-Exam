@@ -158,12 +158,12 @@ func (s *Store) Expired(ctx context.Context, now time.Time) ([]Order, error) {
 
 type Registration struct {
 	ID, ExamID, Title, State, OrderID, Region, Venue string
-	Starts                                           int64
+	Starts, Published                                int64
 	Fee                                              int
 }
 
 func (s *Store) Mine(ctx context.Context, student int64) ([]Registration, error) {
-	rows, err := s.QueryContext(ctx, "SELECT r.id,e.id,e.title,r.state,COALESCE(o.id,''),e.region,e.venue,e.starts_at,e.fee_cents FROM registrations r JOIN exams e ON r.exam_id=e.id LEFT JOIN orders o ON o.registration_id=r.id AND o.state IN ('pending','paid') WHERE r.student_id=? ORDER BY r.created_at DESC,r.id", student)
+	rows, err := s.QueryContext(ctx, "SELECT r.id,e.id,e.title,r.state,COALESCE(o.id,''),e.region,e.venue,e.starts_at,COALESCE(e.published_at,0),e.fee_cents FROM registrations r JOIN exams e ON r.exam_id=e.id LEFT JOIN orders o ON o.registration_id=r.id AND o.state IN ('pending','paid') WHERE r.student_id=? ORDER BY r.created_at DESC,r.id", student)
 	if err != nil {
 		return nil, err
 	}
@@ -171,7 +171,7 @@ func (s *Store) Mine(ctx context.Context, student int64) ([]Registration, error)
 	var out []Registration
 	for rows.Next() {
 		var r Registration
-		if err = rows.Scan(&r.ID, &r.ExamID, &r.Title, &r.State, &r.OrderID, &r.Region, &r.Venue, &r.Starts, &r.Fee); err != nil {
+		if err = rows.Scan(&r.ID, &r.ExamID, &r.Title, &r.State, &r.OrderID, &r.Region, &r.Venue, &r.Starts, &r.Published, &r.Fee); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -187,7 +187,7 @@ type GradeResult struct {
 
 func (s *Store) Score(ctx context.Context, student int64, examID, registration string) (GradeResult, error) {
 	var g GradeResult
-	err := s.QueryRowContext(ctx, "SELECT r.id,e.title,r.state,CASE WHEN e.published_at IS NOT NULL THEN g.score END,COALESCE(e.published_at,0) FROM registrations r JOIN exams e ON e.id=r.exam_id LEFT JOIN grades g ON g.registration_id=r.id WHERE r.student_id=? AND e.id=? AND (?='' OR r.id=?)",
+	err := s.QueryRowContext(ctx, "SELECT r.id,e.title,r.state,CASE WHEN e.published_at IS NOT NULL AND r.state='confirmed' THEN g.score END,COALESCE(e.published_at,0) FROM registrations r JOIN exams e ON e.id=r.exam_id LEFT JOIN grades g ON g.registration_id=r.id WHERE r.student_id=? AND e.id=? AND (?='' OR r.id=?)",
 		student, examID, registration, registration).Scan(&g.Registration, &g.Title, &g.State, &g.Score, &g.Published)
 	return g, err
 }

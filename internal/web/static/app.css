@@ -207,3 +207,34 @@ tbody tr:last-child td { border-bottom: 0; }
   mask: url("/static/cet-emblem.png") center / contain no-repeat;
 }
 .exam-banner.theme-cet .exam-watermark { width: 182px; bottom: -11px; }
+
+.official-filters { grid-template-columns: minmax(160px, 1.3fr) repeat(2,minmax(120px, .8fr)) auto; }
+.catalog-card { display: flex; flex-direction: column; align-items: start; }
+.catalog-card .actions { margin-top: auto; }
+.catalog-card h2 { margin-top: 3px; }
+.catalog-empty { grid-column: 1 / -1; }
+.transfer-panel p + p { margin-top: 8px; }
+.transfer-url { font-size: 13px; }
+.ticket-paper { max-width: 720px; overflow: hidden; }
+.ticket-paper dl { margin-top: 0; }
+.registration-table { min-width: 740px; }
+.registration-table th:last-child { width: 31%; }
+.registration-pending { background: #fcf1df; color: #773d05; }
+.registration-expired { background: #edf0f4; color: #465a75; }
+@media (max-width: 680px) {
+  .official-filters { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@media print {
+  body:has(.ticket-paper) { background: #fff; }
+  body:has(.ticket-paper) .top,.ticket-paper .no-print,body:has(.ticket-paper) .section-heading { display: none; }
+  body:has(.ticket-paper) main { max-width: none; padding: 0; }
+  .ticket-paper { max-width: none; box-shadow: none; border: 1px solid #aaa; break-inside: avoid; }
+  .ticket-paper .exam-watermark { display: none; }
+}
+.release-checks { padding-inline-start: 20px; margin-block: 6px 0; }
+.grade-event-table { min-width: 410px; }
+.account-grid { display: grid; grid-template-columns: minmax(0,1.25fr) minmax(0,1fr); gap: 14px; align-items: start; margin-top: 12px; max-width: 850px; }
+@media (max-width: 680px) {
+  .account-grid { grid-template-columns: 1fr; }
+  .profile > a { max-width: 128px; overflow: hidden; text-overflow: ellipsis; }
+}

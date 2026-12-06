@@ -1,0 +1,13 @@
+{{define "body"}}
+<header class="section-heading"><div><h1>前往考试官网</h1><p class="note">打开前请核对考试名称和网站地址。</p></div></header>
+<section class="panel pad narrow transfer-panel">
+ <h2>{{.Official.Title}}</h2>
+ <dl><dt>官方平台</dt><dd>{{.Official.Organizer}}</dd><dt>目标域名</dt><dd><code>{{.DestinationHost}}</code></dd>{{if .Region}}<dt>意向考区</dt><dd>{{.Region}} · 请在官网再次选择</dd>{{end}}<dt>目标地址</dt><dd class="transfer-url">{{.Destination}}</dd></dl>
+ <p class="note">{{.Official.Summary}}</p>
+ <p class="note">请在官方平台自行登录、报名和缴费。校园考务不会向该网站提交你的账号、报名信息或支付数据。</p>
+ <div class="actions secondary-actions">
+  <a class="btn" href="{{.Destination}}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">{{.DestinationLabel}}（新窗口）</a>
+  <a class="btn secondary" href="/student/external{{if .Region}}?region={{.Region}}{{end}}">返回目录</a>
+ </div>
+</section>
+{{end}}

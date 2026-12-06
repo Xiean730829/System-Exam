@@ -152,11 +152,7 @@ func (s *Store) Reset(ctx context.Context, token, password string, now time.Time
 		if _, err := tx.ExecContext(ctx, "UPDATE users SET password_hash=? WHERE id=?", password, id); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "DELETE FROM reset_tokens WHERE user_id=?", id); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, "DELETE FROM sessions WHERE user_id=?", id)
-		return err
+		return revokeAccountAccess(ctx, tx, id)
 	})
 }
 func (s *Store) CleanAuth(ctx context.Context, now time.Time) error {
@@ -299,7 +295,10 @@ func (s *Store) SeedDemo(ctx context.Context, studentHash, adminHash string, now
 				WHERE username='teacher' AND email='teacher@example.invalid' AND role='teacher'
 				AND EXISTS (SELECT 1 FROM registrations WHERE id='BM-DEMO')
 				AND NOT EXISTS (SELECT 1 FROM users WHERE username='admin')`, adminHash)
-			return err
+			if err != nil {
+				return err
+			}
+			return seedGradeReview(ctx, tx, now)
 		}
 		for _, u := range []User{{Username: "admin", Name: "周老师", Email: "teacher@example.invalid", Role: "teacher", Password: adminHash}, {Username: "student", Name: "林予安", Email: "student@example.invalid", Role: "student", StudentNo: "24010101", Password: studentHash}, {Username: "student2", Name: "周妍", Email: "student2@example.invalid", Role: "student", StudentNo: "24010102", Password: studentHash}} {
 			if _, err := tx.ExecContext(ctx, "INSERT INTO users(username,name,email,student_no,role,password_hash) VALUES(?,?,?,NULLIF(?,''),?,?)", u.Username, u.Name, u.Email, u.StudentNo, u.Role, u.Password); err != nil {
@@ -351,7 +350,9 @@ func (s *Store) SeedDemo(ctx context.Context, studentHash, adminHash string, now
 		if _, err = tx.ExecContext(ctx, "INSERT INTO grades VALUES(?,?,?)", "BM-DEMO", 92, now.Unix()); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, "UPDATE exams SET published_at=? WHERE id='EX-2608'", now.Unix())
-		return err
+		if _, err = tx.ExecContext(ctx, "UPDATE exams SET published_at=? WHERE id='EX-2608'", now.Unix()); err != nil {
+			return err
+		}
+		return seedGradeReview(ctx, tx, now)
 	})
 }

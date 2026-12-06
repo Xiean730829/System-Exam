@@ -50,8 +50,8 @@ func TestPrivateEnrollmentFlow(t *testing.T) {
 		return &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, Timeout: 5 * time.Second}
 	}
 	type response struct {
-		status                  int
-		body, location, content string
+		status                            int
+		body, location, content, referrer string
 	}
 	req := func(c *http.Client, path string, form url.Values) response {
 		t.Helper()
@@ -78,10 +78,10 @@ func TestPrivateEnrollmentFlow(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if res.Header.Get("Cache-Control") != "no-store" || res.Header.Get("Content-Security-Policy") == "" || res.Header.Get("Referrer-Policy") != "strict-origin" {
+		if ref := res.Header.Get("Referrer-Policy"); res.Header.Get("Cache-Control") != "no-store" || res.Header.Get("Content-Security-Policy") == "" || (ref != "strict-origin" && ref != "no-referrer") {
 			t.Fatal("缺少安全响应头")
 		}
-		return response{res.StatusCode, string(data), res.Header.Get("Location"), res.Header.Get("Content-Type")}
+		return response{res.StatusCode, string(data), res.Header.Get("Location"), res.Header.Get("Content-Type"), res.Header.Get("Referrer-Policy")}
 	}
 	csrf := func(r response) string {
 		m := regexp.MustCompile("name=\"csrf\" value=\"([A-Za-z0-9_-]+)\"").FindStringSubmatch(r.body)
@@ -126,7 +126,16 @@ func TestPrivateEnrollmentFlow(t *testing.T) {
 	if r = req(other, pay, nil); r.status != 404 {
 		t.Fatalf("另一学生可读取订单: %d", r.status)
 	}
-	token := csrf(req(student, pay, nil))
+	payPage := req(student, pay, nil)
+	token := csrf(payPage)
+	match := regexp.MustCompile(`报名编号</dt><dd>(BM[A-Z0-9]+)</dd>`).FindStringSubmatch(payPage.body)
+	if len(match) != 2 {
+		t.Fatal("缴费页缺少报名编号")
+	}
+	ticket := "/student/registrations/" + match[1] + "/ticket"
+	if r = req(student, ticket, nil); r.status != 404 {
+		t.Fatalf("待缴费报名可以查看准考凭证: %d", r.status)
+	}
 	if r = req(student, pay+"/open", url.Values{"csrf": {token}, "amount": {"1"}}); r.status != 303 {
 		t.Fatalf("模拟下单失败: %+v", r)
 	}
@@ -141,6 +150,26 @@ func TestPrivateEnrollmentFlow(t *testing.T) {
 	if r = req(student, pay, nil); !strings.Contains(r.body, "报名成功") || !strings.Contains(r.body, "¥30.00") {
 		t.Fatalf("确认状态或金额错误: %+v", r)
 	}
+	if r = req(student, ticket, nil); r.status != 200 || !strings.Contains(r.body, "打印或保存 PDF") || r.referrer != "no-referrer" {
+		t.Fatalf("已确认报名缺少准考凭证: %d", r.status)
+	}
+	if r = req(other, ticket, nil); r.status != 404 {
+		t.Fatalf("其他考生可查看准考凭证: %d", r.status)
+	}
+	if r = req(teacher, ticket, nil); r.status != 403 {
+		t.Fatalf("教师可进入学生凭证页: %d", r.status)
+	}
+	if r = req(student, "/student/external?category="+url.QueryEscape("计算机"), nil); r.status != 200 || !strings.Contains(r.body, "软考") || strings.Contains(r.body, "一级建造师") {
+		t.Fatalf("官网类别筛选无效: %d", r.status)
+	}
+	if r = req(student, "/student/external/software/signup?region="+url.QueryEscape("山东")+"&url=https%3A%2F%2Fexample.invalid%2F", nil); r.status != 200 ||
+		r.referrer != "no-referrer" || !strings.Contains(r.body, "https://bm.ruankao.org.cn/sign/welcome") ||
+		!strings.Contains(r.body, "山东 · 请在官网再次选择") || strings.Contains(r.body, "example.invalid") {
+		t.Fatalf("官网确认页面有误: %d", r.status)
+	}
+	if r = req(student, "/student/external/unknown/signup", nil); r.status != 404 || r.location != "" {
+		t.Fatalf("未收录的考试入口可用: %d", r.status)
+	}
 	if r = req(teacher, "/teacher/classes?exam=EX-2601", nil); r.status != 200 || !strings.Contains(r.body, "未报名") || !strings.Contains(r.body, "导出 CSV") {
 		t.Fatalf("班级页面错误: %+v", r)
 	}
@@ -149,6 +178,56 @@ func TestPrivateEnrollmentFlow(t *testing.T) {
 	}
 	if r = req(student, "/student/scores?exam=EX-2608", nil); r.status != 200 || !strings.Contains(r.body, "92 分") {
 		t.Fatalf("查分错误: %+v", r)
+	}
+	// Advance this fixture's schedule so the same enrollment can enter the grading workflow.
+	now := time.Now()
+	if _, err = db.ExecContext(ctx, "UPDATE exams SET opens_at=?,closes_at=?,starts_at=?,ends_at=? WHERE id='EX-2601'",
+		now.Add(-4*time.Hour).Unix(), now.Add(-3*time.Hour).Unix(), now.Add(-2*time.Hour).Unix(), now.Add(-time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	const reviewPath = "/teacher/grade-review?exam=EX-2601"
+	review := req(teacher, reviewPath, nil)
+	if !strings.Contains(review.body, "还有 1 名考生的成绩待录入") {
+		t.Fatalf("未录入成绩时核对页有误: %d", review.status)
+	}
+	teacherToken := csrf(req(teacher, "/teacher/grades?exam=EX-2601", nil))
+	grade := url.Values{"csrf": {teacherToken}, "exam": {"EX-2601"}, "registration": {match[1]}, "score": {"88"}}
+	if r = req(teacher, "/teacher/grades", grade); r.status != 303 {
+		t.Fatalf("保存成绩草稿失败: %d", r.status)
+	}
+	publishForm := func(resp response) url.Values {
+		t.Helper()
+		value := func(name string) string {
+			m := regexp.MustCompile(`name="` + name + `" value="([^"]+)"`).FindStringSubmatch(resp.body)
+			if len(m) != 2 {
+				t.Fatalf("核对表单缺少 %s: %d", name, resp.status)
+			}
+			return m[1]
+		}
+		return url.Values{"csrf": {csrf(resp)}, "exam": {"EX-2601"}, "revision": {value("revision")}, "review": {value("review")}}
+	}
+	if r = req(teacher, "/teacher/publish", url.Values{"csrf": {teacherToken}, "exam": {"EX-2601"}}); r.status != 409 {
+		t.Fatalf("未核对即可发布: %d", r.status)
+	}
+	stale := publishForm(req(teacher, reviewPath, nil))
+	grade.Set("score", "93")
+	if r = req(teacher, "/teacher/grades", grade); r.status != 303 {
+		t.Fatalf("修改成绩草稿失败: %d", r.status)
+	}
+	if r = req(teacher, "/teacher/publish", stale); r.status != 303 || !strings.Contains(r.location, "refresh=1") {
+		t.Fatalf("旧核对版本未失效: %d %s", r.status, r.location)
+	}
+	if r = req(student, "/student/scores?exam=EX-2601", nil); !strings.Contains(r.body, "尚未发布") || strings.Contains(r.body, "93 分") {
+		t.Fatalf("成绩草稿可被学生读取: %d", r.status)
+	}
+	if r = req(teacher, "/teacher/publish", publishForm(req(teacher, reviewPath, nil))); r.status != 303 {
+		t.Fatalf("发布成绩失败: %d", r.status)
+	}
+	if r = req(teacher, reviewPath, nil); !strings.Contains(r.body, "成绩发布记录") || !strings.Contains(r.body, "整场发布") {
+		t.Fatalf("成绩发布缺少活动记录: %d", r.status)
+	}
+	if r = req(student, "/student/scores?exam=EX-2601", nil); !strings.Contains(r.body, "93 分") {
+		t.Fatalf("已发布成绩未显示: %d", r.status)
 	}
 	reg := client()
 	regForm := req(reg, "/register", nil)
@@ -181,6 +260,25 @@ func TestPrivateEnrollmentFlow(t *testing.T) {
 	if r = req(reg, "/teacher/classes", nil); r.status != 403 {
 		t.Fatalf("新用户可进入教师端: %d", r.status)
 	}
+	parallel := client()
+	login(parallel, "candidate", "Classroom-student-123!", "/student/exams")
+	accountToken := csrf(req(reg, "/account", nil))
+	if r = req(reg, "/account/sessions", url.Values{"csrf": {accountToken}}); r.status != 303 ||
+		req(parallel, "/account", nil).location != "/login" || req(reg, "/account", nil).status != 200 {
+		t.Fatal("其他会话未正确撤销")
+	}
+	login(parallel, "candidate", "Classroom-student-123!", "/student/exams")
+	nextPassword := "Classroom-updated-456!"
+	change := url.Values{"csrf": {accountToken}, "current": {"wrong-password"}, "password": {nextPassword}, "confirm": {nextPassword}}
+	if r = req(reg, "/account/password", change); r.status != 400 || req(parallel, "/account", nil).status != 200 {
+		t.Fatal("没有正确当前密码时可变更账号")
+	}
+	change.Set("current", "Classroom-student-123!")
+	if r = req(reg, "/account/password", change); r.location != "/login?password=changed" ||
+		req(parallel, "/account", nil).location != "/login" || req(reg, "/account", nil).location != "/login" {
+		t.Fatal("密码修改后旧会话仍有效")
+	}
+	login(reg, "candidate", nextPassword, "/student/exams")
 	logout := req(student, "/logout", url.Values{"csrf": {token}})
 	if logout.status != 303 || req(student, pay, nil).location != "/login" {
 		t.Fatal("退出后会话仍可访问订单")

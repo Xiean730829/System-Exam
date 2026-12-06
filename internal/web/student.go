@@ -101,19 +101,6 @@ func (s *Server) score(w http.ResponseWriter, r *http.Request, u store.User) {
 	}
 	s.view(w, r, "scores", d, 0)
 }
-func (s *Server) external(w http.ResponseWriter, r *http.Request, u store.User) {
-	options, err := s.config.Store.Regions(r.Context())
-	if err != nil {
-		s.dbError(w, r, u, err)
-		return
-	}
-	region := trim(r.URL.Query().Get("region"), 60)
-	if _, ok := options[region]; !ok {
-		region = ""
-	}
-	regions, _ := locationOptions(options, region)
-	s.view(w, r, "external", Data{Title: "其他考试", View: "external", User: u, Regions: regions, Region: region}, 0)
-}
 func (s *Server) paymentOrder(w http.ResponseWriter, r *http.Request, u store.User) (store.Order, bool) {
 	o, err := s.config.Store.Order(r.Context(), u.ID, r.PathValue("id"))
 	if err != nil {
@@ -223,4 +210,18 @@ func (s *Server) notify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) admissionTicket(w http.ResponseWriter, r *http.Request, u store.User) {
+	ticket, err := s.config.Store.AdmissionTicket(r.Context(), u.ID, r.PathValue("id"))
+	if errors.Is(err, sql.ErrNoRows) {
+		s.fail(w, r, u, http.StatusNotFound, "暂时无法查看这份准考凭证。请从「我的报名」查看已确认的场次。")
+		return
+	}
+	if err != nil {
+		s.dbError(w, r, u, err)
+		return
+	}
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	s.view(w, r, "ticket", Data{Title: "校内准考凭证", View: "mine", User: u, Ticket: &ticket}, 0)
 }

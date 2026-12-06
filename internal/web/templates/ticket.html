@@ -1,0 +1,16 @@
+{{define "body"}}
+<header class="section-heading no-print"><div><h1>校内准考凭证</h1><p class="note">核对考试时间和地点后，可打印或另存为 PDF。</p></div><a class="btn secondary" href="/student/registrations">返回我的报名</a></header>
+{{$ticket := .Ticket}}{{$theme := examTheme $ticket.Title}}
+<section class="panel ticket-paper">
+ <header class="exam-themed exam-banner theme-{{$theme.Class}}"><span class="exam-watermark" aria-hidden="true">{{$theme.Mark}}</span><h2>{{$ticket.Title}}</h2><p>{{if .Demo}}课程设计演示凭证{{else}}校内准考凭证{{end}}</p></header>
+ <div class="pad">
+  <dl>
+   <dt>考生姓名</dt><dd>{{$ticket.Student}}</dd><dt>考生编号</dt><dd>{{$ticket.Number}}</dd>
+   <dt>报名编号</dt><dd>{{$ticket.Registration}}</dd><dt>考试时间</dt><dd>{{fullDate $ticket.Starts}} 至 {{fullDate $ticket.Ends}}（北京时间）</dd>
+   <dt>考试地点</dt><dd>{{$ticket.Region}} · {{$ticket.Venue}} · {{$ticket.Room}}</dd>
+  </dl>
+  <p class="note">{{if .Demo}}本凭证仅供课设演示。正式考试请在相应考试官网或考务部门领取凭证。{{else}}请按本校考务通知携带所需证件并提前到达考点。{{end}}</p>
+  <div class="actions secondary-actions no-print"><button type="button" data-print-ticket class="btn">打印或保存 PDF</button></div>
+ </div>
+</section>
+{{end}}

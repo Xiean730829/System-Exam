@@ -6,7 +6,7 @@
 | --- | --- |
 | 登录 | 登录、退出、邮箱验证码注册与找回。浏览器保存随机会话令牌，数据库保存令牌哈希和到期时间 |
 | 报名 | 按考试名称、编号、地区、考点和月份查找。确认后保留考位，缴费成功确认报名 |
-| 教师管理 | 创建本人负责的场次、维护班级名单、筛选报名记录、录入发布成绩和导出 CSV |
+| 教师管理 | 创建本人负责的场次、维护班级名单、筛选报名记录、核对后发布成绩和导出 CSV |
 | 数据存储 | SQLite 保存帐号、班级、场次、报名、订单和成绩。统计使用同一订单状态口径 |
 
 一个 Go 进程使用 net/http 处理路由，使用 html/template 渲染学生与教师页面。查询与写入使用参数化 SQL。支付适配器按运行环境切换，模拟与真实使用独立文件。数据库定义见 [schema.sql](../internal/store/schema.sql)。
@@ -34,6 +34,7 @@ erDiagram
 | registrations | id 主键，student_id 和 exam_id 外键，两列联合唯一 |
 | orders | id 主键，registration_id 外键。部分唯一索引约束每条报名最多有一张待付或已付订单 |
 | grades | registration_id 兼作主键和外键，分数范围 0–100 |
+| grade_activity | id 主键，场次、教师和报名外键。录分与发布用同一事务写入活动记录 |
 | classes、class_members | 教师与班级名联合唯一，名单的班级和学号联合唯一 |
 | exam_statistics | 每场聚合待付及已确认报名数、已缴费数量和成功订单金额 |
 
@@ -44,6 +45,10 @@ erDiagram
 | POST /login、POST /logout | 账号认证与会话生成、撤销 |
 | GET /register、POST /register/code、POST /register | 展示注册、发送邮箱验证码、验证后创建学生账号 |
 | GET /student/exams | 筛选、分页或请求 HTML 列表片段 |
+| GET /student/registrations/{id}/ticket | 仅本人、已确认且有已付款订单的报名可展示凭证 |
+| GET /student/external/{exam}/{action} | 通过固定考试编号和动作查找 HTTPS 目的地，显示确认页 |
+| GET /teacher/grade-review、POST /teacher/publish | 核对本场次成绩、验证已核对版本后发布并写入活动记录 |
+| POST /account/password、POST /account/sessions | 验证当前密码后改密，或保留当前会话并退出其余会话 |
 | POST /student/exams/{exam}/register | 用数据库事务完成报名和占位 |
 | POST /student/pay/{id}/open | 使用本地订单金额生成支付订单。微信模式返回自有页面展示的二维码 |
 | GET /student/pay/{id}/status | 读取当前学生本人订单的本地状态 |
@@ -63,6 +68,17 @@ erDiagram
 - 用户名与密码找回均通过开户邮箱完成，数据库仅保存不可逆密码哈希。统一找回提示和频率限制降低账号枚举及邮件骚扰风险。
 
 [微信支付开发指引](https://pay.wechatpay.cn/doc/v3/merchant/4012791891) · [微信支付回调](https://pay.wechatpay.cn/doc/v3/merchant/4012791882) · [OWASP 授权核验](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html)
+
+## 同类产品对照
+
+| 参考 | 本项目落地 |
+| --- | --- |
+| Student Exam System 将考试、报名和成绩作为独立业务记录 | 承接现有 SQLite 模型，在学生端按报名状态显示下一步。 [GitHub](https://github.com/anndjella/student-exam-system) |
+| Exam_registration 在缴费确认后提供考场凭证 | 增加校内准考凭证，数据库同时检查报名归属、报名状态和已付款订单。 [GitHub](https://github.com/Gnani333/Exam_registration) |
+| Moodle 支持录分完成后统一发布 | 教师先看人数、录分完整性与最新操作，再确认发布。服务端签名绑定教师、场次和成绩版本，数据库事务复查版本和发布条件。 [Moodle 成绩可见性](https://docs.moodle.org/501/en/Grade_hiding) |
+| OWASP 建议使用服务端目标映射及跳转确认页 | 官方目录以考试编号查询固定 HTTPS 地址。确认页展示域名，链接不发送来源信息，也不接受用户提供的目标 URL。 [OWASP 跳转安全](https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html) |
+
+成绩活动记录包含操作类型、教师 ID、时间、场次和必要的报名编号。分数、凭据和表单内容不写入活动记录。当前审计位于应用数据库，拥有数据库写权限的运维人员仍可修改底层数据。 [OWASP 日志指南](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)
 
 ## 查询性能
 

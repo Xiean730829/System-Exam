@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -189,20 +190,7 @@ func (s *Server) saveGrade(w http.ResponseWriter, r *http.Request, u store.User)
 		s.dbError(w, r, u, err)
 		return
 	}
-	http.Redirect(w, r, "/teacher/grades?exam="+exam, 303)
-}
-func (s *Server) publish(w http.ResponseWriter, r *http.Request, u store.User) {
-	exam := r.PostForm.Get("exam")
-	err := s.config.Store.Publish(r.Context(), u.ID, exam, time.Now())
-	if errors.Is(err, sql.ErrNoRows) {
-		s.fail(w, r, u, 409, "发布前需要考试结束、缴费状态已核对，且所有已缴费考生成绩均已录入。")
-		return
-	}
-	if err != nil {
-		s.dbError(w, r, u, err)
-		return
-	}
-	http.Redirect(w, r, "/teacher/grades?exam="+exam, 303)
+	http.Redirect(w, r, "/teacher/grades?exam="+url.QueryEscape(exam), 303)
 }
 func (s *Server) classScope(w http.ResponseWriter, r *http.Request, u store.User, view, title string) (Data, bool) {
 	d, ok := s.teacherScope(w, r, u, view, title)
