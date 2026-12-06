@@ -135,7 +135,7 @@ tbody tr:last-child td { border-bottom: 0; }
   .exam-filters .btn { padding-inline: 6px; font-size: 13px; }
   .exam-grid.exam-row { grid-template-columns: 70px minmax(0,1fr) auto; gap: 3px 6px; padding: 6px 8px; }
   .exam-row { height: 73px; }
-  .exam-grid > strong { grid-column: 1; grid-row: 1; font-size: 13px; }
+  .exam-grid > .exam-date { grid-column: 1; grid-row: 1; }
   .exam-name { grid-column: 2 / 4; grid-row: 1; }
   .exam-row .fee { grid-column: 1; grid-row: 2; font-size: 13px; }
   .exam-row .badge { grid-column: 2; grid-row: 2; }
@@ -217,7 +217,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .transfer-url { font-size: 13px; }
 .ticket-paper { max-width: 720px; overflow: hidden; }
 .ticket-paper dl { margin-top: 0; }
-.registration-table { min-width: 740px; }
+.registration-table { min-width: 0; }
 .registration-table th:last-child { width: 31%; }
 .registration-pending { background: #fcf1df; color: #773d05; }
 .registration-expired { background: #edf0f4; color: #465a75; }
@@ -238,3 +238,36 @@ tbody tr:last-child td { border-bottom: 0; }
   .account-grid { grid-template-columns: 1fr; }
   .profile > a { max-width: 128px; overflow: hidden; text-overflow: ellipsis; }
 }
+
+.skip-link { position: fixed; top: 8px; left: 12px; z-index: 10; transform: translateY(-160%); }
+.skip-link:focus { transform: none; }
+.exam-heading { min-height: 64px; padding: 8px 14px; border: 1px solid #d9e4fa; border-radius: 13px; background: linear-gradient(115deg,#e8efff,#f6f8fd 78%); }
+.exam-heading h1 { font-size: 25px; }
+.exam-heading .btn { flex-shrink: 0; }
+.exam-date { display: inline-grid; grid-auto-flow: column; align-items: baseline; justify-content: start; gap: 4px; font-variant-numeric: tabular-nums; }
+.exam-date strong { font-size: 22px; line-height: 1; color: #19366a; }
+.exam-month { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.exam-row .scope-tag { display: inline-block; margin-left: 3px; padding: 0 4px; border-radius: 4px; background: #e7ecfc; color: #2d4991; font-weight: 650; font-size: 11px; }
+.scope-note { margin-bottom: 8px; }
+.registration-label { display: none; }
+.registration-name strong { font-weight: 700; }
+@media (max-width: 680px) {
+  .exam-heading { min-height: 60px; padding: 7px 9px; align-items: center; gap: 7px; }
+  .exam-heading h1 { font-size: 22px; }
+  .exam-heading .btn { padding-inline: 7px; font-size: 12px; }
+  .exam-date strong { font-size: 16px; }
+  .exam-month { font-size: 10px; }
+  .result-count { font-size: 12px; }
+  .registration-list { padding: 9px; }
+  .registration-table,.registration-table tbody { display: block; }
+  .registration-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .registration-table tr { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 5px 8px; padding: 9px; border: 1px solid var(--line); border-radius: 9px; }
+  .registration-table tr + tr { margin-top: 8px; }
+  .registration-table td { padding: 0; border: 0; }
+  .registration-table :is(.registration-name,.registration-time,.registration-venue) { grid-column: 1; }
+  .registration-time,.registration-venue { color: var(--muted); font-size: 13px; }
+  .registration-label { display: inline; margin-right: 5px; font-weight: 650; }
+  .registration-state { grid-column: 2; grid-row: 1; }
+  .registration-actions { grid-column: 1 / -1; margin-top: 4px; }
+}
+@media print { .skip-link { display: none; } }

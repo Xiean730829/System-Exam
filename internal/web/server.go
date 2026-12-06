@@ -95,6 +95,9 @@ func New(c Config) (http.Handler, error) {
 	base, err := template.New("layout.html").Funcs(template.FuncMap{
 		"date":     func(t int64) string { return time.Unix(t, 0).In(zone).Format("01 月 02 日") },
 		"dateTime": func(t int64) string { return time.Unix(t, 0).In(zone).Format("01-02 15:04") },
+		"dateISO":  func(t int64) string { return time.Unix(t, 0).In(zone).Format("2006-01-02") },
+		"day":      func(t int64) string { return time.Unix(t, 0).In(zone).Format("02") },
+		"month":    func(t int64) string { return time.Unix(t, 0).In(zone).Format("01") },
 		"clock":    func(t int64) string { return time.Unix(t, 0).In(zone).Format("15:04") },
 		"money":    money,
 		"status":   registrationStatus,
