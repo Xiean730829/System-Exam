@@ -15,6 +15,11 @@ CREATE TABLE IF NOT EXISTS reset_tokens (
  expires_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS reset_expiry ON reset_tokens(expires_at);
+CREATE TABLE IF NOT EXISTS registration_codes (
+ email TEXT PRIMARY KEY COLLATE NOCASE, code_hash TEXT NOT NULL,
+ issued_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS registration_code_expiry ON registration_codes(expires_at);
 CREATE TABLE IF NOT EXISTS exams (
  id TEXT PRIMARY KEY, teacher_id INTEGER NOT NULL REFERENCES users(id), title TEXT NOT NULL,
  region TEXT NOT NULL, venue TEXT NOT NULL, room TEXT NOT NULL, starts_at INTEGER NOT NULL,
@@ -49,6 +54,14 @@ CREATE TABLE IF NOT EXISTS grades (
  registration_id TEXT PRIMARY KEY REFERENCES registrations(id), score INTEGER NOT NULL CHECK(score BETWEEN 0 AND 100),
  updated_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS grade_activity (
+ id INTEGER PRIMARY KEY, exam_id TEXT NOT NULL REFERENCES exams(id),
+ teacher_id INTEGER NOT NULL REFERENCES users(id), registration_id TEXT REFERENCES registrations(id),
+ action TEXT NOT NULL CHECK(action IN ('grade_saved','grades_published')), occurred_at INTEGER NOT NULL,
+ CHECK((action='grade_saved' AND registration_id IS NOT NULL) OR
+       (action='grades_published' AND registration_id IS NULL))
+);
+CREATE INDEX IF NOT EXISTS grade_activity_exam ON grade_activity(exam_id,id DESC);
 CREATE TABLE IF NOT EXISTS classes (
  id INTEGER PRIMARY KEY, teacher_id INTEGER NOT NULL REFERENCES users(id), name TEXT NOT NULL,
  UNIQUE(teacher_id,name)
@@ -58,6 +71,10 @@ CREATE TABLE IF NOT EXISTS class_members (
  PRIMARY KEY(class_id,student_no)
 );
 CREATE INDEX IF NOT EXISTS class_member_student ON class_members(student_no);
+CREATE TABLE IF NOT EXISTS exam_class_scope (
+ exam_id TEXT PRIMARY KEY REFERENCES exams(id) ON DELETE CASCADE,
+ class_id INTEGER NOT NULL REFERENCES classes(id)
+);
 CREATE VIEW IF NOT EXISTS exam_statistics AS
  SELECT e.id AS exam_id,e.teacher_id,
         COUNT(CASE WHEN r.state IN ('pending','confirmed') THEN 1 END) AS registered,

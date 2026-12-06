@@ -1,0 +1,84 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"time"
+)
+
+type GradeRelease struct {
+	Confirmed, Pending, Graded int
+	Revision                   int64
+}
+
+func (s *Store) GradeRelease(ctx context.Context, teacher int64, exam string) (GradeRelease, error) {
+	var release GradeRelease
+	err := s.QueryRowContext(ctx, `SELECT t.confirmed,t.registered-t.confirmed,
+		(SELECT COUNT(*) FROM grades g JOIN registrations r ON r.id=g.registration_id
+		  WHERE r.exam_id=t.exam_id AND r.state='confirmed'),
+		(SELECT COALESCE(MAX(a.id),0) FROM grade_activity a WHERE a.exam_id=t.exam_id)
+		FROM exam_statistics t WHERE t.teacher_id=? AND t.exam_id=?`,
+		teacher, exam).Scan(&release.Confirmed, &release.Pending, &release.Graded, &release.Revision)
+	return release, err
+}
+
+type GradeEvent struct {
+	Action, Registration string
+	Occurred             int64
+}
+
+func (s *Store) GradeEvents(ctx context.Context, teacher int64, exam string) ([]GradeEvent, error) {
+	rows, err := s.QueryContext(ctx, `SELECT a.action,COALESCE(a.registration_id,''),a.occurred_at
+		FROM grade_activity a JOIN exams e ON e.id=a.exam_id
+		WHERE e.teacher_id=? AND a.exam_id=? ORDER BY a.id DESC LIMIT 12`, teacher, exam)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var events []GradeEvent
+	for rows.Next() {
+		var event GradeEvent
+		if err = rows.Scan(&event.Action, &event.Registration, &event.Occurred); err != nil {
+			return nil, err
+		}
+		events = append(events, event)
+	}
+	return events, rows.Err()
+}
+
+func (s *Store) SaveGrade(ctx context.Context, teacher int64, exam, registration string, score int, now time.Time) error {
+	return s.Transaction(ctx, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, `INSERT INTO grades
+			SELECT r.id,?,? FROM registrations r JOIN exams e ON e.id=r.exam_id
+			WHERE r.id=? AND e.id=? AND e.teacher_id=? AND r.state='confirmed'
+			AND e.ends_at<=? AND e.published_at IS NULL
+			ON CONFLICT(registration_id) DO UPDATE SET score=excluded.score,updated_at=excluded.updated_at`,
+			score, now.Unix(), registration, exam, teacher, now.Unix())
+		if err = requireChange(result, err); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO grade_activity(exam_id,teacher_id,registration_id,action,occurred_at)
+			VALUES(?,?,?,'grade_saved',?)`, exam, teacher, registration, now.Unix())
+		return err
+	})
+}
+
+func (s *Store) Publish(ctx context.Context, teacher int64, exam string, revision int64, now time.Time) error {
+	return s.Transaction(ctx, func(tx *sql.Tx) error {
+		// Verify the reviewed revision and completeness within the same write transaction.
+		result, err := tx.ExecContext(ctx, `UPDATE exams SET published_at=?
+			WHERE id=? AND teacher_id=? AND ends_at<=? AND published_at IS NULL
+			AND (SELECT COALESCE(MAX(id),0) FROM grade_activity WHERE exam_id=exams.id)=?
+			AND NOT EXISTS (SELECT 1 FROM registrations WHERE exam_id=exams.id AND state='pending')
+			AND EXISTS (SELECT 1 FROM registrations WHERE exam_id=exams.id AND state='confirmed')
+			AND NOT EXISTS (SELECT 1 FROM registrations r LEFT JOIN grades g ON g.registration_id=r.id
+				WHERE r.exam_id=exams.id AND r.state='confirmed' AND g.registration_id IS NULL)`,
+			now.Unix(), exam, teacher, now.Unix(), revision)
+		if err = requireChange(result, err); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO grade_activity(exam_id,teacher_id,action,occurred_at)
+			VALUES(?,?,'grades_published',?)`, exam, teacher, now.Unix())
+		return err
+	})
+}

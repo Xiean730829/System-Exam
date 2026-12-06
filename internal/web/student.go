@@ -20,7 +20,7 @@ func (s *Server) exams(w http.ResponseWriter, r *http.Request, u store.User) {
 	size := number(q.Get("size"), 1, 5, 5)
 	now := time.Now()
 	f := store.ExamFilter{Search: trim(q.Get("q"), 100), Region: trim(q.Get("region"), 60), Venue: trim(q.Get("venue"), 90),
-		Open: q.Get("all") != "1", Now: now.Unix(), Limit: size, Offset: (page - 1) * size}
+		Open: q.Get("all") != "1", Now: now.Unix(), Student: u.ID, Limit: size, Offset: (page - 1) * size}
 	month := q.Get("month")
 	if from, e := time.ParseInLocation("2006-01", month, zone); e == nil {
 		f.From = from.Unix()
@@ -42,8 +42,13 @@ func (s *Server) exams(w http.ResponseWriter, r *http.Request, u store.User) {
 		http.Redirect(w, r, r.URL.Path+"?"+q.Encode(), 303)
 		return
 	}
+	progress, err := s.config.Store.ExamProgresses(r.Context(), u.ID, out)
+	if err != nil {
+		s.dbError(w, r, u, err)
+		return
+	}
 	regions, venues := locationOptions(options, f.Region)
-	s.view(w, r, "exams", Data{Title: "考试报名", View: "exams", User: u, Exams: out, Search: f.Search, Region: f.Region, Venue: f.Venue, Month: month, Regions: regions, Venues: venues, Open: f.Open, Page: page, Pages: pages, Count: count, Size: size, Previous: prev, Next: next, Now: now.Unix()}, 0)
+	s.view(w, r, "exams", Data{Title: "考试报名", View: "exams", User: u, Exams: out, Progress: progress, Search: f.Search, Region: f.Region, Venue: f.Venue, Month: month, Regions: regions, Venues: venues, Open: f.Open, Page: page, Pages: pages, Count: count, Size: size, Previous: prev, Next: next, Now: now.Unix()}, 0)
 }
 func locationOptions(options map[string][]string, region string) ([]string, []string) {
 	var regions, venues []string
@@ -63,7 +68,17 @@ func (s *Server) exam(w http.ResponseWriter, r *http.Request, u store.User) {
 		s.dbError(w, r, u, err)
 		return
 	}
-	s.view(w, r, "exam", Data{Title: "确认报名", View: "exams", User: u, Exam: exam}, 0)
+	progress, err := s.config.Store.ExamProgresses(r.Context(), u.ID, []store.Exam{exam})
+	if err != nil {
+		s.dbError(w, r, u, err)
+		return
+	}
+	eligible, err := s.config.Store.CanEnroll(r.Context(), u.ID, exam.ID)
+	if err != nil {
+		s.dbError(w, r, u, err)
+		return
+	}
+	s.view(w, r, "exam", Data{Title: "场次详情", View: "exams", User: u, Exam: exam, Progress: progress, CanEnroll: eligible}, 0)
 }
 func (s *Server) enroll(w http.ResponseWriter, r *http.Request, u store.User) {
 	o, err := s.config.Store.Enroll(r.Context(), u.ID, r.PathValue("exam"), s.config.Payments.Mode, time.Now())
@@ -100,19 +115,6 @@ func (s *Server) score(w http.ResponseWriter, r *http.Request, u store.User) {
 		}
 	}
 	s.view(w, r, "scores", d, 0)
-}
-func (s *Server) external(w http.ResponseWriter, r *http.Request, u store.User) {
-	options, err := s.config.Store.Regions(r.Context())
-	if err != nil {
-		s.dbError(w, r, u, err)
-		return
-	}
-	region := trim(r.URL.Query().Get("region"), 60)
-	if _, ok := options[region]; !ok {
-		region = ""
-	}
-	regions, _ := locationOptions(options, region)
-	s.view(w, r, "external", Data{Title: "其他考试", View: "external", User: u, Regions: regions, Region: region}, 0)
 }
 func (s *Server) paymentOrder(w http.ResponseWriter, r *http.Request, u store.User) (store.Order, bool) {
 	o, err := s.config.Store.Order(r.Context(), u.ID, r.PathValue("id"))
@@ -223,4 +225,18 @@ func (s *Server) notify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) admissionTicket(w http.ResponseWriter, r *http.Request, u store.User) {
+	ticket, err := s.config.Store.AdmissionTicket(r.Context(), u.ID, r.PathValue("id"))
+	if errors.Is(err, sql.ErrNoRows) {
+		s.fail(w, r, u, http.StatusNotFound, "暂时无法查看这份准考凭证。请从「我的报名」查看已确认的场次。")
+		return
+	}
+	if err != nil {
+		s.dbError(w, r, u, err)
+		return
+	}
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	s.view(w, r, "ticket", Data{Title: "校内准考凭证", View: "mine", User: u, Ticket: &ticket}, 0)
 }

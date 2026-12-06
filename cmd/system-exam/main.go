@@ -99,7 +99,11 @@ func run(logger *slog.Logger) error {
 		if err != nil {
 			return err
 		}
-		if err = db.SeedDemo(ctx, hash, time.Now()); err != nil {
+		adminHash, err := auth.HashDemoAdminPassword()
+		if err != nil {
+			return err
+		}
+		if err = db.SeedDemo(ctx, hash, adminHash, time.Now()); err != nil {
 			return err
 		}
 	}
