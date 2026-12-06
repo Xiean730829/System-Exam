@@ -16,6 +16,6 @@
   {{if .Order.CodeURL}}<img class="qr" src="/student/pay/{{.Order.ID}}/qr" width="240" height="240" alt="使用微信扫一扫付款"><p class="note">系统收到支付结果后会更新报名状态。</p>
   {{else}}<form method="post" action="/student/pay/{{.Order.ID}}/open"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn">生成微信支付二维码</button></form>{{end}}
  {{end}}
- <div class="actions secondary-actions"><a class="btn secondary" href="/student/registrations">返回我的报名</a>
+ <div class="actions secondary-actions">{{if eq .Order.State "paid"}}<a class="btn" href="/student/registrations/{{.Order.Registration}}/ticket">查看准考凭证</a>{{end}}<a class="btn secondary" href="/student/registrations">返回我的报名</a>
  {{if and (eq .Order.Provider "wechat") (eq .Order.State "pending") .Order.Started}}<form method="post" action="/student/pay/{{.Order.ID}}/sync"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn secondary">查支付结果</button></form>{{end}}</div>
 </section>{{end}}

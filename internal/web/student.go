@@ -20,7 +20,7 @@ func (s *Server) exams(w http.ResponseWriter, r *http.Request, u store.User) {
 	size := number(q.Get("size"), 1, 5, 5)
 	now := time.Now()
 	f := store.ExamFilter{Search: trim(q.Get("q"), 100), Region: trim(q.Get("region"), 60), Venue: trim(q.Get("venue"), 90),
-		Open: q.Get("all") != "1", Now: now.Unix(), Limit: size, Offset: (page - 1) * size}
+		Open: q.Get("all") != "1", Now: now.Unix(), Student: u.ID, Limit: size, Offset: (page - 1) * size}
 	month := q.Get("month")
 	if from, e := time.ParseInLocation("2006-01", month, zone); e == nil {
 		f.From = from.Unix()
@@ -42,8 +42,13 @@ func (s *Server) exams(w http.ResponseWriter, r *http.Request, u store.User) {
 		http.Redirect(w, r, r.URL.Path+"?"+q.Encode(), 303)
 		return
 	}
+	progress, err := s.config.Store.ExamProgresses(r.Context(), u.ID, out)
+	if err != nil {
+		s.dbError(w, r, u, err)
+		return
+	}
 	regions, venues := locationOptions(options, f.Region)
-	s.view(w, r, "exams", Data{Title: "考试报名", View: "exams", User: u, Exams: out, Search: f.Search, Region: f.Region, Venue: f.Venue, Month: month, Regions: regions, Venues: venues, Open: f.Open, Page: page, Pages: pages, Count: count, Size: size, Previous: prev, Next: next, Now: now.Unix()}, 0)
+	s.view(w, r, "exams", Data{Title: "考试报名", View: "exams", User: u, Exams: out, Progress: progress, Search: f.Search, Region: f.Region, Venue: f.Venue, Month: month, Regions: regions, Venues: venues, Open: f.Open, Page: page, Pages: pages, Count: count, Size: size, Previous: prev, Next: next, Now: now.Unix()}, 0)
 }
 func locationOptions(options map[string][]string, region string) ([]string, []string) {
 	var regions, venues []string
@@ -63,7 +68,12 @@ func (s *Server) exam(w http.ResponseWriter, r *http.Request, u store.User) {
 		s.dbError(w, r, u, err)
 		return
 	}
-	s.view(w, r, "exam", Data{Title: "确认报名", View: "exams", User: u, Exam: exam}, 0)
+	progress, err := s.config.Store.ExamProgresses(r.Context(), u.ID, []store.Exam{exam})
+	if err != nil {
+		s.dbError(w, r, u, err)
+		return
+	}
+	s.view(w, r, "exam", Data{Title: "场次详情", View: "exams", User: u, Exam: exam, Progress: progress}, 0)
 }
 func (s *Server) enroll(w http.ResponseWriter, r *http.Request, u store.User) {
 	o, err := s.config.Store.Enroll(r.Context(), u.ID, r.PathValue("exam"), s.config.Payments.Mode, time.Now())

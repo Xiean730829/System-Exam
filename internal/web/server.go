@@ -70,6 +70,7 @@ type Data struct {
 	Official                                                                                           officialExam
 	Destination, DestinationHost, DestinationLabel                                                     string
 	Ticket                                                                                             *store.AdmissionTicket
+	Progress                                                                                           map[string]store.ExamProgress
 	GradeAudit                                                                                         []store.GradeEvent
 	GradeRelease                                                                                       store.GradeRelease
 	ReviewToken                                                                                        string

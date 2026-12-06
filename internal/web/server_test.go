@@ -123,6 +123,13 @@ func TestPrivateEnrollmentFlow(t *testing.T) {
 		t.Fatalf("报名失败: %+v", r)
 	}
 	pay := r.location
+	if r = req(student, "/student/exams/EX-2601", nil); !strings.Contains(r.body, "继续缴费") || !strings.Contains(r.body, pay) {
+		t.Fatalf("已有订单时不能从场次续缴: %d", r.status)
+	}
+	if r = req(other, "/student/exams/EX-2601", nil); strings.Contains(r.body, pay) || strings.Contains(r.body, "继续缴费") {
+		t.Fatalf("场次详情泄露他人订单: %d", r.status)
+	}
+
 	if r = req(other, pay, nil); r.status != 404 {
 		t.Fatalf("另一学生可读取订单: %d", r.status)
 	}

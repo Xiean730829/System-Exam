@@ -208,6 +208,7 @@ func (s *Store) CreateExam(ctx context.Context, teacher int64, e Exam) error {
 type ExamFilter struct {
 	Search, Region, Venue     string
 	From, Until, Now, Teacher int64
+	Student                   int64
 	Open                      bool
 	Limit, Offset             int
 }
@@ -235,7 +236,12 @@ func (s *Store) Exams(ctx context.Context, f ExamFilter) ([]Exam, int, error) {
 		add("e.teacher_id=?", f.Teacher)
 	}
 	if f.Open {
-		add("e.opens_at<=? AND e.closes_at>? AND COALESCE(t.registered,0)<e.capacity", f.Now, f.Now)
+		available := "e.opens_at<=? AND e.closes_at>? AND COALESCE(t.registered,0)<e.capacity"
+		if f.Student > 0 {
+			add("("+available+" OR EXISTS (SELECT 1 FROM registrations r WHERE r.exam_id=e.id AND r.student_id=? AND r.state='pending'))", f.Now, f.Now, f.Student)
+		} else {
+			add(available, f.Now, f.Now)
+		}
 	}
 	where := "WHERE " + strings.Join(conditions, " AND ")
 	var count int
