@@ -294,6 +294,30 @@ func TestPrivateEnrollmentFlow(t *testing.T) {
 		t.Fatal("密码修改后旧会话仍有效")
 	}
 	login(reg, "candidate", nextPassword, "/student/exams")
+	recovering := client()
+	if r = req(recovering, "/recovery", nil); r.status != 200 || !strings.Contains(r.body, "请联系考务老师") {
+		t.Fatalf("未配置 SMTP 时缺少人工找回入口: %d", r.status)
+	}
+	resetToken := auth.Token()
+	issued := time.Now()
+	if err = db.SaveReset(ctx, candidate.ID, auth.TokenHash(resetToken), issued, issued.Add(auth.ResetLifetime)); err != nil {
+		t.Fatal(err)
+	}
+	resetPage := req(recovering, "/reset?token="+url.QueryEscape(resetToken), nil)
+	if resetPage.status != 200 || !strings.Contains(resetPage.body, resetToken) {
+		t.Fatalf("有效链接未渲染重置表单: %d", resetPage.status)
+	}
+	resetPassword := "Classroom-recovered-789!"
+	resetForm := url.Values{"csrf": {csrf(resetPage)}, "token": {resetToken}, "password": {resetPassword}, "confirm": {resetPassword}}
+	if r = req(recovering, "/reset", resetForm); r.location != "/login?password=changed" ||
+		req(reg, "/account", nil).location != "/login" {
+		t.Fatal("找回密码后旧会话仍有效")
+	}
+	resetForm.Set("csrf", csrf(req(recovering, "/reset?token="+url.QueryEscape(resetToken), nil)))
+	if r = req(recovering, "/reset", resetForm); r.status != 400 {
+		t.Fatalf("重置链接可以重复使用: %d", r.status)
+	}
+	login(recovering, "candidate", resetPassword, "/student/exams")
 	logout := req(student, "/logout", url.Values{"csrf": {token}})
 	if logout.status != 303 || req(student, pay, nil).location != "/login" {
 		t.Fatal("退出后会话仍可访问订单")

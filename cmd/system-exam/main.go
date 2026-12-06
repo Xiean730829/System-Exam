@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -46,6 +47,10 @@ func run(logger *slog.Logger) error {
 	name := flag.String("name", "", "创建账号的姓名")
 	email := flag.String("email", "", "创建账号的找回邮箱")
 	studentNo := flag.String("student-no", "", "学生学号")
+	backupDir := flag.String("backup-dir", "", "将已存在的数据库备份到指定目录")
+	checkDB := flag.Bool("check-db", false, "检查 EXAM_DB 的 SQLite 完整性和外键")
+	resetUser := flag.String("reset-user", "", "用 EXAM_NEW_PASSWORD 重置已存在的账号密码")
+	reviewPayments := flag.Bool("payment-review", false, "列出待人工排查的微信订单")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -53,8 +58,21 @@ func run(logger *slog.Logger) error {
 	if mode != "mock" && mode != "wechat" {
 		return errors.New("EXAM_PAYMENT_MODE 只接受 mock 或 wechat")
 	}
-	if *demo && (mode != "mock" || *create != "") {
+	if *demo && mode != "mock" {
 		return errors.New("演示初始化只适用于模拟模式")
+	}
+	var actions int
+	for _, selected := range []bool{*demo, *create != "", *backupDir != "", *checkDB, *resetUser != "", *reviewPayments} {
+		if selected {
+			actions++
+		}
+	}
+	if actions > 1 {
+		return errors.New("启动参数中的演示、建号与维护操作请分别执行")
+	}
+	database := env("EXAM_DB", "data/"+mode+".db")
+	if *backupDir != "" || *checkDB || *resetUser != "" || *reviewPayments {
+		return maintain(ctx, logger, database, mode, *backupDir, *checkDB, *resetUser, *reviewPayments)
 	}
 	address := env("EXAM_ADDR", "127.0.0.1:8080")
 	host, _, err := net.SplitHostPort(address)
@@ -72,7 +90,7 @@ func run(logger *slog.Logger) error {
 	if mode == "mock" && parsed.Scheme == "http" && parsed.Host != address {
 		return errors.New("模拟 HTTP 的站点 Origin 必须对应本地监听地址")
 	}
-	db, err := store.Open(ctx, env("EXAM_DB", "data/"+mode+".db"), mode)
+	db, err := store.Open(ctx, database, mode)
 	if err != nil {
 		return err
 	}
@@ -115,12 +133,16 @@ func run(logger *slog.Logger) error {
 			return errors.New("EXAM_REAL_MAX_CENTS 必须在 1–100000 分之间")
 		}
 		notifyURL := env("WECHAT_NOTIFY_URL", origin+"/payments/wechat/notify")
-		p.WeChat, err = payment.NewWeChat(ctx, payment.WeChatConfig{
+		config := payment.WeChatConfig{
 			MerchantID: os.Getenv("WECHAT_MCH_ID"), AppID: os.Getenv("WECHAT_APP_ID"), MerchantSerial: os.Getenv("WECHAT_MCH_SERIAL"),
 			PrivateKeyPath: os.Getenv("WECHAT_MCH_PRIVATE_KEY_FILE"), PublicKeyID: os.Getenv("WECHAT_PAY_PUBLIC_KEY_ID"),
 			PublicKeyPath: os.Getenv("WECHAT_PAY_PUBLIC_KEY_FILE"), APIv3Key: os.Getenv("WECHAT_API_V3_KEY"), NotifyURL: notifyURL,
-		})
+		}
+		p.Gateway, err = payment.NewWeChat(ctx, config)
 		if err != nil {
+			return err
+		}
+		if err = db.BindWeChat(ctx, config.MerchantID, config.AppID); err != nil {
 			return err
 		}
 		callback, _ := url.Parse(notifyURL)
@@ -133,13 +155,14 @@ func run(logger *slog.Logger) error {
 			return err
 		}
 	}
-	handler, err := web.New(web.Config{Origin: origin, NotifyHost: notifyHost, Demo: *demo, Store: db, Payments: p, Mail: mailer, Logger: logger})
+	handler, err := web.New(web.Config{Origin: origin, NotifyHost: notifyHost, Demo: *demo, TrustProxy: os.Getenv("EXAM_TRUST_PROXY") == "1", Store: db, Payments: p, Mail: mailer, Logger: logger})
 	if err != nil {
 		return err
 	}
 	srv := &http.Server{Addr: address, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 12 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 40 * time.Second, MaxHeaderBytes: 32 << 10}
-	go p.Run(ctx, logger)
-	go func() {
+	var workers sync.WaitGroup
+	workers.Go(func() { p.Run(ctx, logger) })
+	workers.Go(func() {
 		timer := time.NewTicker(time.Hour)
 		defer timer.Stop()
 		for {
@@ -152,15 +175,23 @@ func run(logger *slog.Logger) error {
 			case <-timer.C:
 			}
 		}
-	}()
+	})
+	stopped := make(chan struct{})
 	go func() {
+		defer close(stopped)
 		<-ctx.Done()
-		shutdown, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		shutdown, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
-		_ = srv.Shutdown(shutdown)
+		if err := srv.Shutdown(shutdown); err != nil {
+			_ = srv.Close()
+		}
 	}()
 	logger.Info("校园考务已启动", "address", address, "origin", origin, "payment", mode)
-	if err = srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	err = srv.ListenAndServe()
+	stop()
+	<-stopped
+	workers.Wait()
+	if !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	return nil

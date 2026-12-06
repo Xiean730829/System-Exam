@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS reset_tokens (
  expires_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS reset_expiry ON reset_tokens(expires_at);
+CREATE INDEX IF NOT EXISTS reset_user ON reset_tokens(user_id,expires_at);
 CREATE TABLE IF NOT EXISTS registration_codes (
  email TEXT PRIMARY KEY COLLATE NOCASE, code_hash TEXT NOT NULL,
  issued_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0
@@ -50,6 +51,12 @@ CREATE TABLE IF NOT EXISTS orders (
 CREATE UNIQUE INDEX IF NOT EXISTS current_order ON orders(registration_id) WHERE state IN ('pending','paid');
 CREATE INDEX IF NOT EXISTS order_history ON orders(registration_id,created_at);
 CREATE INDEX IF NOT EXISTS order_expiry ON orders(state,expires_at);
+CREATE TABLE IF NOT EXISTS payment_checks (
+ order_id TEXT PRIMARY KEY REFERENCES orders(id) ON DELETE CASCADE,
+ due_at INTEGER NOT NULL, failed_attempts INTEGER NOT NULL DEFAULT 0,
+ last_outcome TEXT NOT NULL DEFAULT 'queued'
+);
+CREATE INDEX IF NOT EXISTS payment_checks_due ON payment_checks(due_at,order_id);
 CREATE TABLE IF NOT EXISTS grades (
  registration_id TEXT PRIMARY KEY REFERENCES registrations(id), score INTEGER NOT NULL CHECK(score BETWEEN 0 AND 100),
  updated_at INTEGER NOT NULL
