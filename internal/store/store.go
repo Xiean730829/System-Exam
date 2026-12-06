@@ -29,30 +29,50 @@ var (
 type Store struct{ *sql.DB }
 
 func Open(ctx context.Context, path, mode string) (*Store, error) {
+	return openStore(ctx, path, mode, true)
+}
+
+func OpenExisting(ctx context.Context, path, mode string) (*Store, error) {
+	return openStore(ctx, path, mode, false)
+}
+
+func sqliteFileURI(path string) url.URL {
+	pathURL := filepath.ToSlash(path)
+	if !strings.HasPrefix(pathURL, "/") {
+		pathURL = "/" + pathURL
+	}
+	return url.URL{Scheme: "file", Path: pathURL}
+}
+
+func openStore(ctx context.Context, path, mode string, create bool) (*Store, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
 	}
-	if err = os.MkdirAll(filepath.Dir(abs), 0700); err != nil {
-		return nil, err
+	flags := os.O_RDWR
+	if create {
+		if err = os.MkdirAll(filepath.Dir(abs), 0700); err != nil {
+			return nil, err
+		}
+		flags |= os.O_CREATE
 	}
-	file, err := os.OpenFile(abs, os.O_CREATE|os.O_RDWR, 0600)
+	file, err := os.OpenFile(abs, flags, 0600)
 	if err != nil {
 		return nil, err
 	}
 	if err = file.Close(); err != nil {
 		return nil, err
 	}
-	pathURL := filepath.ToSlash(abs)
-	if !strings.HasPrefix(pathURL, "/") {
-		pathURL = "/" + pathURL
-	}
-	uri := url.URL{Scheme: "file", Path: pathURL}
+	uri := sqliteFileURI(abs)
 	q := uri.Query()
 	q.Add("_pragma", "foreign_keys(ON)")
 	q.Add("_pragma", "busy_timeout(5000)")
 	q.Add("_pragma", "journal_mode(WAL)")
+	q.Add("_pragma", "synchronous(FULL)")
 	q.Set("_txlock", "immediate")
+	if !create {
+		q.Set("mode", "rw")
+	}
 	uri.RawQuery = q.Encode()
 	db, err := sql.Open("sqlite", uri.String())
 	if err != nil {
@@ -75,7 +95,10 @@ func Open(ctx context.Context, path, mode string) (*Store, error) {
 		if stored != mode {
 			return errors.New("支付模式与数据库不符，请为真实支付使用独立数据库")
 		}
-		return nil
+		// Pending orders from older versions need reconciliation after upgrading.
+		_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO payment_checks(order_id,due_at)
+			SELECT id,created_at FROM orders WHERE provider='wechat' AND gateway_started=1 AND state='pending'`)
+		return err
 	})
 	if err != nil {
 		_ = db.Close()
@@ -134,15 +157,18 @@ func (s *Store) DeleteSession(ctx context.Context, hash string) error {
 	_, err := s.ExecContext(ctx, "DELETE FROM sessions WHERE token_hash=?", hash)
 	return err
 }
-func (s *Store) SaveReset(ctx context.Context, userID int64, hash string, expires time.Time) error {
-	return s.Transaction(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, "DELETE FROM reset_tokens WHERE user_id=?", userID); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, "INSERT INTO reset_tokens VALUES(?,?,?)", hash, userID, expires.Unix())
-		return err
-	})
+func (s *Store) SaveReset(ctx context.Context, userID int64, hash string, now, expires time.Time) error {
+	result, err := s.ExecContext(ctx, `INSERT INTO reset_tokens(token_hash,user_id,expires_at)
+		SELECT ?,?,? WHERE (SELECT COUNT(*) FROM reset_tokens WHERE user_id=? AND expires_at>?)<3`,
+		hash, userID, expires.Unix(), userID, now.Unix())
+	return requireChange(result, err)
 }
+
+func (s *Store) RevokeResetToken(ctx context.Context, hash string) error {
+	_, err := s.ExecContext(ctx, "DELETE FROM reset_tokens WHERE token_hash=?", hash)
+	return err
+}
+
 func (s *Store) Reset(ctx context.Context, token, password string, now time.Time) error {
 	return s.Transaction(ctx, func(tx *sql.Tx) error {
 		var id int64

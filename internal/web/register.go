@@ -72,7 +72,7 @@ func (s *Server) sendRegistrationCode(w http.ResponseWriter, r *http.Request) {
 		s.view(w, r, "register", d, http.StatusBadRequest)
 		return
 	}
-	if !s.limiter.Allow("registration-send-ip:"+ip(r), 10, 15*time.Minute, now) ||
+	if !s.limiter.Allow("registration-send-ip:"+s.clientIP(r), 10, 15*time.Minute, now) ||
 		!s.limiter.Allow("registration-send-email:"+auth.TokenHash(d.Email), 5, 15*time.Minute, now) {
 		d.Error = "发送次数过多，请稍后再试。"
 		s.view(w, r, "register", d, http.StatusTooManyRequests)
@@ -148,7 +148,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		s.view(w, r, "register", d, http.StatusBadRequest)
 		return
 	}
-	if !s.limiter.Allow("registration-verify-ip:"+ip(r), 20, 10*time.Minute, now) {
+	if !s.limiter.Allow("registration-verify-ip:"+s.clientIP(r), 20, 10*time.Minute, now) {
 		d.Error = "尝试次数过多，请稍后重试。"
 		s.view(w, r, "register", d, http.StatusTooManyRequests)
 		return
@@ -159,6 +159,10 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		s.view(w, r, "register", d, http.StatusBadRequest)
 		return
 	}
+	if !s.takeSlot(w, r, store.User{}, s.authWork, "账号服务繁忙，请稍后重试。") {
+		return
+	}
+	defer func() { <-s.authWork }()
 	hash, err := auth.HashPassword(password)
 	if err == nil {
 		err = s.config.Store.RegisterStudent(r.Context(),
