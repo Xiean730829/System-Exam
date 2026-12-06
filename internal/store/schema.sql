@@ -71,6 +71,10 @@ CREATE TABLE IF NOT EXISTS class_members (
  PRIMARY KEY(class_id,student_no)
 );
 CREATE INDEX IF NOT EXISTS class_member_student ON class_members(student_no);
+CREATE TABLE IF NOT EXISTS exam_class_scope (
+ exam_id TEXT PRIMARY KEY REFERENCES exams(id) ON DELETE CASCADE,
+ class_id INTEGER NOT NULL REFERENCES classes(id)
+);
 CREATE VIEW IF NOT EXISTS exam_statistics AS
  SELECT e.id AS exam_id,e.teacher_id,
         COUNT(CASE WHEN r.state IN ('pending','confirmed') THEN 1 END) AS registered,

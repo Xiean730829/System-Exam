@@ -45,3 +45,35 @@ func seedGradeReview(ctx context.Context, tx *sql.Tx, now time.Time) error {
 		VALUES(?,?,?,'grade_saved',?)`, exam, teacher, registration, now.Unix())
 	return err
 }
+
+func seedDemoExtras(ctx context.Context, tx *sql.Tx, now time.Time) error {
+	if err := seedGradeReview(ctx, tx, now); err != nil {
+		return err
+	}
+	var teacher, class int64
+	err := tx.QueryRowContext(ctx, `SELECT e.teacher_id,c.id FROM registrations r
+		JOIN exams e ON e.id=r.exam_id JOIN users u ON u.id=r.student_id
+		JOIN classes c ON c.teacher_id=e.teacher_id
+		JOIN class_members m ON m.class_id=c.id AND m.student_no=u.student_no
+		WHERE r.id='BM-DEMO' ORDER BY c.id LIMIT 1`).Scan(&teacher, &class)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	const exam = "EX-2702"
+	start := now.Add(72 * time.Hour)
+	result, err := tx.ExecContext(ctx, `INSERT INTO exams
+		(id,teacher_id,title,region,venue,room,starts_at,ends_at,opens_at,closes_at,capacity,fee_cents)
+		VALUES(?,?,'班级专场 · 计算机基础','潍坊市','潍坊考点','考务中心',?,?,?,?,20,3000)
+		ON CONFLICT(id) DO NOTHING`, exam, teacher, start.Unix(), start.Add(2*time.Hour).Unix(), now.Add(-time.Hour).Unix(), start.Add(-time.Hour).Unix())
+	if err = requireChange(result, err); errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, "INSERT INTO exam_class_scope(exam_id,class_id) VALUES(?,?)", exam, class)
+	return err
+}

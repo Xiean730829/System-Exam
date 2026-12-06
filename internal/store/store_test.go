@@ -162,3 +162,44 @@ func TestExpiredOrderReleasesSeatAndRetries(t *testing.T) {
 		t.Fatal("真实支付复用了模拟数据库")
 	}
 }
+
+func TestClassLimitedExam(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, filepath.Join(t.TempDir(), "scoped.db"), "mock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.DB.Close()
+	now := time.Now()
+	if err = s.SeedDemo(ctx, "hash", "admin-hash", now); err != nil {
+		t.Fatal(err)
+	}
+	otherTeacher := User{Username: "other", Name: "其他教师", Email: "other@example.invalid", Role: "teacher", Password: "hash"}
+	if err = s.CreateUser(ctx, otherTeacher); err != nil {
+		t.Fatal(err)
+	}
+	teacher, err := s.UserByUsername(ctx, otherTeacher.Username)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exam, err := s.Exam(ctx, "EX-2702")
+	if err != nil || exam.ClassID == 0 {
+		t.Fatalf("缺少班级专场: %+v %v", exam, err)
+	}
+	foreign := exam
+	foreign.ID = "EX-FOREIGN-CLASS"
+	if err = s.CreateExam(ctx, teacher.ID, foreign); !errors.Is(err, ErrExamScope) {
+		t.Fatalf("借用另一教师的班级未被拒绝: %v", err)
+	}
+	if _, err = s.Exam(ctx, foreign.ID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("创建被拒绝的场次后仍留下记录: %v", err)
+	}
+	member, err := s.UserByUsername(ctx, "student")
+	if err != nil {
+		t.Fatal(err)
+	}
+	order, err := s.Enroll(ctx, member.ID, exam.ID, "mock", now)
+	if err != nil || order.ID == "" {
+		t.Fatalf("名单内学生不能报名: %+v %v", order, err)
+	}
+}

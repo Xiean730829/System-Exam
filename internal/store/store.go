@@ -185,24 +185,35 @@ type Exam struct {
 	ID, Title, Region, Venue, Room string
 	Starts, Ends, Opens, Closes    int64
 	Capacity, Fee, Remaining       int
-	Published                      int64
+	Published, ClassID             int64
+	ClassName                      string
 }
 
-const examFields = "e.id,e.title,e.region,e.venue,e.room,e.starts_at,e.ends_at,e.opens_at,e.closes_at,e.capacity,e.fee_cents,e.capacity-COALESCE(t.registered,0),COALESCE(e.published_at,0)"
-const fromExam = " FROM exams e LEFT JOIN exam_statistics t ON t.exam_id=e.id "
+const examFields = "e.id,e.title,e.region,e.venue,e.room,e.starts_at,e.ends_at,e.opens_at,e.closes_at,e.capacity,e.fee_cents,e.capacity-COALESCE(t.registered,0),COALESCE(e.published_at,0),COALESCE(sc.class_id,0),COALESCE(c.name,'')"
+const fromExam = " FROM exams e LEFT JOIN exam_statistics t ON t.exam_id=e.id LEFT JOIN exam_class_scope sc ON sc.exam_id=e.id LEFT JOIN classes c ON c.id=sc.class_id AND c.teacher_id=e.teacher_id "
 
 func scanExam(row interface{ Scan(...any) error }) (Exam, error) {
 	var e Exam
-	err := row.Scan(&e.ID, &e.Title, &e.Region, &e.Venue, &e.Room, &e.Starts, &e.Ends, &e.Opens, &e.Closes, &e.Capacity, &e.Fee, &e.Remaining, &e.Published)
+	err := row.Scan(&e.ID, &e.Title, &e.Region, &e.Venue, &e.Room, &e.Starts, &e.Ends, &e.Opens, &e.Closes, &e.Capacity, &e.Fee, &e.Remaining, &e.Published, &e.ClassID, &e.ClassName)
 	return e, err
 }
 func (s *Store) Exam(ctx context.Context, id string) (Exam, error) {
 	return scanExam(s.QueryRowContext(ctx, "SELECT "+examFields+fromExam+"WHERE e.id=?", id))
 }
 func (s *Store) CreateExam(ctx context.Context, teacher int64, e Exam) error {
-	_, err := s.ExecContext(ctx, "INSERT INTO exams(id,teacher_id,title,region,venue,room,starts_at,ends_at,opens_at,closes_at,capacity,fee_cents) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-		e.ID, teacher, e.Title, e.Region, e.Venue, e.Room, e.Starts, e.Ends, e.Opens, e.Closes, e.Capacity, e.Fee)
-	return err
+	return s.Transaction(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "INSERT INTO exams(id,teacher_id,title,region,venue,room,starts_at,ends_at,opens_at,closes_at,capacity,fee_cents) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+			e.ID, teacher, e.Title, e.Region, e.Venue, e.Room, e.Starts, e.Ends, e.Opens, e.Closes, e.Capacity, e.Fee)
+		if err != nil || e.ClassID == 0 {
+			return err
+		}
+		result, err := tx.ExecContext(ctx, `INSERT INTO exam_class_scope(exam_id,class_id)
+			SELECT ?,id FROM classes WHERE id=? AND teacher_id=?`, e.ID, e.ClassID, teacher)
+		if err = requireChange(result, err); errors.Is(err, sql.ErrNoRows) {
+			return ErrExamScope
+		}
+		return err
+	})
 }
 
 type ExamFilter struct {
@@ -304,7 +315,7 @@ func (s *Store) SeedDemo(ctx context.Context, studentHash, adminHash string, now
 			if err != nil {
 				return err
 			}
-			return seedGradeReview(ctx, tx, now)
+			return seedDemoExtras(ctx, tx, now)
 		}
 		for _, u := range []User{{Username: "admin", Name: "周老师", Email: "teacher@example.invalid", Role: "teacher", Password: adminHash}, {Username: "student", Name: "林予安", Email: "student@example.invalid", Role: "student", StudentNo: "24010101", Password: studentHash}, {Username: "student2", Name: "周妍", Email: "student2@example.invalid", Role: "student", StudentNo: "24010102", Password: studentHash}} {
 			if _, err := tx.ExecContext(ctx, "INSERT INTO users(username,name,email,student_no,role,password_hash) VALUES(?,?,?,NULLIF(?,''),?,?)", u.Username, u.Name, u.Email, u.StudentNo, u.Role, u.Password); err != nil {
@@ -359,6 +370,6 @@ func (s *Store) SeedDemo(ctx context.Context, studentHash, adminHash string, now
 		if _, err = tx.ExecContext(ctx, "UPDATE exams SET published_at=? WHERE id='EX-2608'", now.Unix()); err != nil {
 			return err
 		}
-		return seedGradeReview(ctx, tx, now)
+		return seedDemoExtras(ctx, tx, now)
 	})
 }

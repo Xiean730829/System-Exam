@@ -71,6 +71,7 @@ type Data struct {
 	Destination, DestinationHost, DestinationLabel                                                     string
 	Ticket                                                                                             *store.AdmissionTicket
 	Progress                                                                                           map[string]store.ExamProgress
+	CanEnroll                                                                                          bool
 	GradeAudit                                                                                         []store.GradeEvent
 	GradeRelease                                                                                       store.GradeRelease
 	ReviewToken                                                                                        string
@@ -239,6 +240,8 @@ func (s *Server) dbError(w http.ResponseWriter, r *http.Request, u store.User, e
 		s.fail(w, r, u, 404, "记录不存在或不在当前账号范围。")
 	case errors.Is(err, store.ErrConflict):
 		s.fail(w, r, u, 409, "数据已存在，请刷新查看。")
+	case errors.Is(err, store.ErrExamScope):
+		s.fail(w, r, u, http.StatusForbidden, "当前账号不在场次报名范围内，请联系负责老师。")
 	case errors.Is(err, store.ErrUnavailable):
 		s.fail(w, r, u, 409, "场次已满或当前不在报名时间内。")
 	default:

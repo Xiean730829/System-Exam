@@ -1,12 +1,13 @@
 {{define "body"}}{{$progress := index .Progress .Exam.ID}}
 <header class="section-heading"><div><h1>{{if eq $progress.State "confirmed"}}报名已确认{{else if eq $progress.State "pending"}}报名待完成{{else}}确认报名{{end}}</h1><p class="note">{{.Exam.Title}}</p></div><ol class="steps"><li>查找场次</li><li aria-current="step">确认报名</li><li>缴费</li></ol></header>
 {{$theme := examTheme .Exam.Title}}<section class="panel narrow exam-detail"><div class="exam-themed exam-banner theme-{{$theme.Class}}"><span class="exam-watermark" aria-hidden="true">{{$theme.Mark}}</span><h2>场次信息</h2><p>{{.Exam.Title}}</p></div><div class="pad">
- <dl><dt>考生</dt><dd>{{.User.Name}}</dd><dt>考试时间</dt><dd>{{dateTime .Exam.Starts}}–{{clock .Exam.Ends}}</dd><dt>考试地点</dt><dd>{{.Exam.Region}} · {{.Exam.Venue}} · {{.Exam.Room}}</dd><dt>报名截止</dt><dd>{{dateTime .Exam.Closes}}</dd><dt>报名费</dt><dd>¥{{money .Exam.Fee}}</dd><dt>场次状态</dt><dd>{{examStatus .Exam .Now}}</dd>{{if $progress.State}}<dt>我的报名</dt><dd>{{status $progress.State}}</dd>{{end}}</dl>
+ <dl><dt>考生</dt><dd>{{.User.Name}}</dd><dt>考试时间</dt><dd>{{dateTime .Exam.Starts}}–{{clock .Exam.Ends}}</dd><dt>考试地点</dt><dd>{{.Exam.Region}} · {{.Exam.Venue}} · {{.Exam.Room}}</dd><dt>报名截止</dt><dd>{{dateTime .Exam.Closes}}</dd><dt>报名费</dt><dd>¥{{money .Exam.Fee}}</dd>{{if .Exam.ClassID}}<dt>报名范围</dt><dd>指定班级名单</dd>{{end}}<dt>场次状态</dt><dd>{{examStatus .Exam .Now}}</dd>{{if $progress.State}}<dt>我的报名</dt><dd>{{status $progress.State}}</dd>{{end}}</dl>
+ {{if and (not .CanEnroll) (ne $progress.State "confirmed") (ne $progress.State "pending")}}<p class="note scope-note">当前账号不在报名名单内。如有疑问，请联系负责老师。</p>{{end}}
  <div class="actions">
  {{if eq $progress.State "confirmed"}}<a class="btn" href="/student/registrations/{{$progress.Registration}}/ticket">查看准考凭证</a>
  {{else if and (eq $progress.State "pending") $progress.OrderID}}<a class="btn" href="/student/pay/{{$progress.OrderID}}">{{if le $progress.Expires .Now}}查看订单状态{{else}}继续缴费{{end}}</a>
  {{else}}<form method="post" action="/student/exams/{{.Exam.ID}}/register"><input type="hidden" name="csrf" value="{{.CSRF}}">
- <button class="btn" type="submit" {{if or (lt .Now .Exam.Opens) (ge .Now .Exam.Closes) (le .Exam.Remaining 0)}}disabled{{end}}>确认报名并去缴费</button>
+ <button class="btn" type="submit" {{if or (not .CanEnroll) (lt .Now .Exam.Opens) (ge .Now .Exam.Closes) (le .Exam.Remaining 0)}}disabled{{end}}>确认报名并去缴费</button>
  </form>{{end}}<a class="btn secondary" href="/student/exams">返回场次</a>
  </div>
 </div></section>{{end}}

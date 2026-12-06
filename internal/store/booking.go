@@ -48,6 +48,13 @@ func (s *Store) Enroll(ctx context.Context, student int64, examID, provider stri
 		if err != nil {
 			return err
 		}
+		eligible, err := canEnroll(ctx, tx, student, examID)
+		if err != nil {
+			return err
+		}
+		if !eligible {
+			return ErrExamScope
+		}
 		if now.Unix() < opens || now.Unix() >= closes || used >= capacity ||
 			(provider == "wechat" && closes <= now.Add(WeChatMinLifetime).Unix()) {
 			return ErrUnavailable

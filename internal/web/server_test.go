@@ -264,6 +264,14 @@ func TestPrivateEnrollmentFlow(t *testing.T) {
 		t.Fatalf("自注册用户角色或考生编号有误: %v", err)
 	}
 	login(reg, "candidate", "Classroom-student-123!", "/student/exams")
+	limited := req(reg, "/student/exams/EX-2702", nil)
+	if limited.status != 200 || !strings.Contains(limited.body, "当前账号不在报名名单内") || strings.Contains(limited.body, "计科 2401 班") {
+		t.Fatalf("名单外学生的场次详情未正确限制: %d", limited.status)
+	}
+	if blocked := req(reg, "/student/exams/EX-2702/register", url.Values{"csrf": {csrf(limited)}}); blocked.status != 403 {
+		t.Fatalf("名单外学生可以通过报名接口占位: %d", blocked.status)
+	}
+
 	if r = req(reg, "/teacher/classes", nil); r.status != 403 {
 		t.Fatalf("新用户可进入教师端: %d", r.status)
 	}

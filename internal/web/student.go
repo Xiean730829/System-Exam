@@ -73,7 +73,12 @@ func (s *Server) exam(w http.ResponseWriter, r *http.Request, u store.User) {
 		s.dbError(w, r, u, err)
 		return
 	}
-	s.view(w, r, "exam", Data{Title: "场次详情", View: "exams", User: u, Exam: exam, Progress: progress}, 0)
+	eligible, err := s.config.Store.CanEnroll(r.Context(), u.ID, exam.ID)
+	if err != nil {
+		s.dbError(w, r, u, err)
+		return
+	}
+	s.view(w, r, "exam", Data{Title: "场次详情", View: "exams", User: u, Exam: exam, Progress: progress, CanEnroll: eligible}, 0)
 }
 func (s *Server) enroll(w http.ResponseWriter, r *http.Request, u store.User) {
 	o, err := s.config.Store.Enroll(r.Context(), u.ID, r.PathValue("exam"), s.config.Payments.Mode, time.Now())
