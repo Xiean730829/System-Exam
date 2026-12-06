@@ -165,12 +165,12 @@ func (s *Store) Expired(ctx context.Context, now time.Time) ([]Order, error) {
 
 type Registration struct {
 	ID, ExamID, Title, State, OrderID, Region, Venue string
-	Starts, Published                                int64
+	Starts, Published, Expires                       int64
 	Fee                                              int
 }
 
 func (s *Store) Mine(ctx context.Context, student int64) ([]Registration, error) {
-	rows, err := s.QueryContext(ctx, "SELECT r.id,e.id,e.title,r.state,COALESCE(o.id,''),e.region,e.venue,e.starts_at,COALESCE(e.published_at,0),e.fee_cents FROM registrations r JOIN exams e ON r.exam_id=e.id LEFT JOIN orders o ON o.registration_id=r.id AND o.state IN ('pending','paid') WHERE r.student_id=? ORDER BY r.created_at DESC,r.id", student)
+	rows, err := s.QueryContext(ctx, "SELECT r.id,e.id,e.title,r.state,COALESCE(o.id,''),e.region,e.venue,e.starts_at,COALESCE(e.published_at,0),COALESCE(o.expires_at,0),e.fee_cents FROM registrations r JOIN exams e ON r.exam_id=e.id LEFT JOIN orders o ON o.registration_id=r.id AND o.state IN ('pending','paid') WHERE r.student_id=? ORDER BY r.created_at DESC,r.id", student)
 	if err != nil {
 		return nil, err
 	}
@@ -178,7 +178,7 @@ func (s *Store) Mine(ctx context.Context, student int64) ([]Registration, error)
 	var out []Registration
 	for rows.Next() {
 		var r Registration
-		if err = rows.Scan(&r.ID, &r.ExamID, &r.Title, &r.State, &r.OrderID, &r.Region, &r.Venue, &r.Starts, &r.Published, &r.Fee); err != nil {
+		if err = rows.Scan(&r.ID, &r.ExamID, &r.Title, &r.State, &r.OrderID, &r.Region, &r.Venue, &r.Starts, &r.Published, &r.Expires, &r.Fee); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
