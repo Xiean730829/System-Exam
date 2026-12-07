@@ -88,6 +88,12 @@ func New(c Config) (http.Handler, error) {
 		parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
 		return nil, errors.New("EXAM_ORIGIN 必须为无路径的完整站点 Origin")
 	}
+	if parsed.Scheme == "http" && !net.ParseIP(parsed.Hostname()).IsLoopback() {
+		return nil, errors.New("HTTP 模式只适用于本机回环地址")
+	}
+	if c.Demo && (parsed.Scheme != "http" || c.TrustProxy) {
+		return nil, errors.New("演示账号仅允许本机直连 HTTP")
+	}
 	s := &Server{config: c, cookies: auth.Cookies{Secure: parsed.Scheme == "https", Origin: c.Origin}, host: parsed.Host, template: map[string]*template.Template{}, publishKey: auth.Token(), authWork: make(chan struct{}, 6), bookings: make(chan struct{}, 24)}
 	s.dummyHash, err = auth.HashPassword(auth.Token())
 	if err != nil {
@@ -201,11 +207,16 @@ func (s *Server) headers(next http.Handler) http.Handler {
 		// Keep the origin on same-site form POSTs while omitting paths and reset tokens.
 		w.Header().Set("Referrer-Policy", "strict-origin")
 		w.Header().Set("Cache-Control", "no-store")
-		if s.cookies.Secure || (r.URL.Path == "/payments/wechat/notify" && s.config.NotifyHost != "") {
+		if s.secureTransport(r) {
 			w.Header().Set("Strict-Transport-Security", "max-age=31536000")
 		}
 		if r.Host != s.host && !(r.URL.Path == "/payments/wechat/notify" && r.Host == s.config.NotifyHost) {
 			http.Error(w, "站点地址不匹配", http.StatusMisdirectedRequest)
+			return
+		}
+		notify := r.URL.Path == "/payments/wechat/notify" && s.config.NotifyHost != ""
+		if (s.cookies.Secure || notify) && !s.secureTransport(r) {
+			http.Error(w, "请通过 HTTPS 入口访问", http.StatusBadRequest)
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -361,21 +372,6 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request, u store.User) {
 	s.cookies.Set(w, "session", "", -1)
 	s.cookies.Set(w, "csrf", "", -1)
 	http.Redirect(w, r, "/login", 303)
-}
-func (s *Server) clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	if s.config.TrustProxy && net.ParseIP(host).IsLoopback() {
-		// The loopback proxy must replace X-Real-IP with the single observed address.
-		if values := r.Header.Values("X-Real-IP"); len(values) == 1 {
-			if client := net.ParseIP(values[0]); client != nil {
-				return client.String()
-			}
-		}
-	}
-	return host
 }
 func trim(v string, max int) string {
 	v = strings.TrimSpace(v)

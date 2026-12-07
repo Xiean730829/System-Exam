@@ -97,10 +97,10 @@ func (c Cookies) CSRF(w http.ResponseWriter, r *http.Request) string {
 	return token
 }
 func (c Cookies) Check(w http.ResponseWriter, r *http.Request) bool {
-	if origin := r.Header.Get("Origin"); origin != "" && origin != c.Origin {
+	if origins := r.Header.Values("Origin"); len(origins) > 1 || (len(origins) == 1 && origins[0] != c.Origin) {
 		return false
 	}
-	if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+	if site := r.Header.Get("Sec-Fetch-Site"); site == "cross-site" || site == "same-site" {
 		return false
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
