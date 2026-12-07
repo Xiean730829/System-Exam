@@ -98,7 +98,15 @@ func TestSeatOrderAndGradeTransactions(t *testing.T) {
 		t.Fatalf("重复入账或已付订单被关闭: %+v %v", report, err)
 	}
 	later := now.Add(4 * time.Hour)
-	if err = db.Publish(ctx, 3, e.ID, 0, later); !errors.Is(err, sql.ErrNoRows) {
+	var teacherHash string
+	if err = db.QueryRowContext(ctx, "SELECT password_hash FROM users WHERE id=3").Scan(&teacherHash); err != nil {
+		t.Fatal(err)
+	}
+	const session = "teacher-session"
+	if err = db.CreateSession(ctx, 3, teacherHash, session, "", later.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Publish(ctx, 3, session, e.ID, 0, later); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("未录入即发布: %v", err)
 	}
 	if err = db.SaveGrade(ctx, 4, e.ID, order.Registration, 90, later); !errors.Is(err, sql.ErrNoRows) {
@@ -115,10 +123,13 @@ func TestSeatOrderAndGradeTransactions(t *testing.T) {
 	if err != nil || release.Revision == 0 || release.Graded != 1 {
 		t.Fatalf("发布核对统计不正确: %+v %v", release, err)
 	}
-	if err = db.Publish(ctx, 3, e.ID, 0, later); !errors.Is(err, sql.ErrNoRows) {
+	if err = db.Publish(ctx, 3, session, e.ID, 0, later); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("过期版本可发布: %v", err)
 	}
-	if err = db.Publish(ctx, 3, e.ID, release.Revision, later); err != nil {
+	if err = db.Publish(ctx, 3, "expired-session", e.ID, release.Revision, later); !errors.Is(err, ErrSessionExpired) {
+		t.Fatalf("失效会话可以发布成绩: %v", err)
+	}
+	if err = db.Publish(ctx, 3, session, e.ID, release.Revision, later); err != nil {
 		t.Fatal(err)
 	}
 	events, err := db.GradeEvents(ctx, 3, e.ID)

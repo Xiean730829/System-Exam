@@ -8,10 +8,12 @@
 <section class="panel pad release-panel">
  {{if .Message}}<p class="error" role="status">{{.Message}}</p>{{end}}
  {{if .Exam.Published}}<h2>已发布</h2><p class="note">发布时间 {{fullDate .Exam.Published}}。学生可以查询本人结果。</p>
- {{else if .CanPublish}}<h2>确认发布 {{.GradeRelease.Graded}} 名考生的成绩</h2><p class="note">发布后学生可立即查分，该场次成绩将锁定。若名单或成绩发生变动，需要重新核对。</p>
+ {{else if .CanPublish}}<h2>确认发布 {{.GradeRelease.Graded}} 名考生的成绩</h2><p class="note">发布后学生可立即查分，该场次成绩将锁定。核对在当前会话内有效 10 分钟。</p>
  <form class="actions secondary-actions" method="post" action="/teacher/publish">
   <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="exam" value="{{.ExamID}}">
   <input type="hidden" name="revision" value="{{.GradeRelease.Revision}}"><input type="hidden" name="review" value="{{.ReviewToken}}">
+  <input type="hidden" name="deadline" value="{{.ReviewDeadline}}">
+  <label>当前密码<input type="password" name="current" autocomplete="current-password" maxlength="128" required></label>
   <button class="btn">确认发布成绩</button>
  </form>
  {{else}}<h2>尚未满足发布条件</h2>

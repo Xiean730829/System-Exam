@@ -79,6 +79,8 @@ type Data struct {
 	ReviewToken                                                                                        string
 	Email, Username, DisplayName, DemoCode                                                             string
 	RegistrationAvailable, VerifyEmail, RecoveryEnabled                                                bool
+	LoginRole, LoginAction, ReturnTo                                                                   string
+	ReviewDeadline                                                                                     int64
 }
 type action func(http.ResponseWriter, *http.Request, store.User)
 
@@ -153,8 +155,10 @@ func New(c Config) (http.Handler, error) {
 	}
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
 	mux.HandleFunc("GET /{$}", s.root)
-	mux.HandleFunc("GET /login", s.loginPage)
-	mux.HandleFunc("POST /login", s.login)
+	mux.HandleFunc("GET /login", s.loginPage("student"))
+	mux.HandleFunc("POST /login", s.login("student"))
+	mux.HandleFunc("GET /teacher/login", s.loginPage("teacher"))
+	mux.HandleFunc("POST /teacher/login", s.login("teacher"))
 	mux.HandleFunc("GET /register", s.registerPage)
 	mux.HandleFunc("POST /register/code", s.sendRegistrationCode)
 	mux.HandleFunc("POST /register", s.register)
@@ -276,7 +280,7 @@ func (s *Server) protect(role string, handler action) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		u, err := s.user(r)
 		if errors.Is(err, sql.ErrNoRows) {
-			http.Redirect(w, r, "/login", http.StatusSeeOther)
+			s.requireLogin(w, r, role)
 			return
 		}
 		if err != nil {
@@ -312,58 +316,6 @@ func home(role string) string {
 	}
 	return "/student/exams"
 }
-func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
-	if u, err := s.user(r); err == nil {
-		http.Redirect(w, r, home(u.Role), 303)
-		return
-	}
-	d := Data{Title: "登录"}
-	if r.URL.Query().Get("registered") == "1" {
-		d.Message = "学生账号已创建，请登录。"
-	} else if r.URL.Query().Get("password") == "changed" {
-		d.Message = "密码已更新，请重新登录。"
-	}
-	s.view(w, r, "login", d, 0)
-}
-func (s *Server) login(w http.ResponseWriter, r *http.Request) {
-	if !s.cookies.Check(w, r) {
-		s.fail(w, r, store.User{}, 403, "页面令牌无效，请刷新后重试。")
-		return
-	}
-	name := strings.ToLower(strings.TrimSpace(r.PostForm.Get("username")))
-	now := time.Now()
-	if len(name) > 64 || !s.limiter.Allow("login-ip:"+s.clientIP(r), 30, 10*time.Minute, now) ||
-		!s.limiter.Allow("login-user:"+name, 8, 10*time.Minute, now) {
-		s.fail(w, r, store.User{}, 429, "尝试次数过多，请稍后重试。")
-		return
-	}
-	if !s.takeSlot(w, r, store.User{}, s.authWork, "登录请求较多，请稍后重试。") {
-		return
-	}
-	defer func() { <-s.authWork }()
-	user, err := s.config.Store.UserByUsername(r.Context(), name)
-	hash := s.dummyHash
-	if err == nil {
-		hash = user.Password
-	}
-	password := r.PostForm.Get("password")
-	valid := s.verifyAccountPassword(name, password, hash)
-	if err != nil || !valid {
-		s.view(w, r, "login", Data{Title: "登录", Error: "账号或密码错误。"}, 401)
-		return
-	}
-	token := auth.Token()
-	if err = s.config.Store.CreateSession(r.Context(), user.ID, user.Password, auth.TokenHash(token), now.Add(auth.SessionLifetime)); err != nil {
-		s.dbError(w, r, user, err)
-		return
-	}
-	if old := s.cookies.Read(r, "session"); old != "" {
-		_ = s.config.Store.DeleteSession(r.Context(), auth.TokenHash(old))
-	}
-	s.cookies.Set(w, "session", token, int(auth.SessionLifetime.Seconds()))
-	s.cookies.Set(w, "csrf", auth.Token(), int(auth.SessionLifetime.Seconds()))
-	http.Redirect(w, r, home(user.Role), 303)
-}
 func (s *Server) logout(w http.ResponseWriter, r *http.Request, u store.User) {
 	if err := s.config.Store.DeleteSession(r.Context(), auth.TokenHash(s.cookies.Read(r, "session"))); err != nil {
 		s.dbError(w, r, u, err)
@@ -371,7 +323,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request, u store.User) {
 	}
 	s.cookies.Set(w, "session", "", -1)
 	s.cookies.Set(w, "csrf", "", -1)
-	http.Redirect(w, r, "/login", 303)
+	http.Redirect(w, r, loginPath(u.Role), 303)
 }
 func trim(v string, max int) string {
 	v = strings.TrimSpace(v)

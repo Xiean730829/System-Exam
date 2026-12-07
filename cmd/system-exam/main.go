@@ -112,6 +112,15 @@ func run(logger *slog.Logger) error {
 		logger.Info("已创建内部账号", "role", *role)
 		return nil
 	}
+	if !*demo {
+		seeded, err := db.DemoSeeded(ctx)
+		if err != nil {
+			return err
+		}
+		if seeded {
+			return errors.New("检测到演示数据库，请使用 -demo 本机运行或为正式环境指定独立的 EXAM_DB")
+		}
+	}
 	if *demo {
 		hash, err := auth.HashPassword("Classroom-demo-2026!")
 		if err != nil {

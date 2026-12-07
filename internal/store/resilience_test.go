@@ -30,7 +30,7 @@ func TestBackupAndPasswordRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.CreateSession(ctx, user.ID, user.Password, "session", now.Add(time.Hour)); err != nil {
+	if err = s.CreateSession(ctx, user.ID, user.Password, "session", "", now.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.SaveReset(ctx, user.ID, "older-link", now, now.Add(time.Hour)); err != nil {
