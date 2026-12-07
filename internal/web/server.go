@@ -23,7 +23,7 @@ import (
 	"github.com/Xiean730829/System-Exam/internal/store"
 )
 
-//go:embed templates/*.html static/*
+//go:embed templates/*.html static
 var assets embed.FS
 
 var zone = time.FixedZone("Asia/Shanghai", 8*3600)

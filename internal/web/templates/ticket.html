@@ -2,7 +2,7 @@
 <header class="section-heading no-print"><div><h1>校内准考凭证</h1><p class="note">核对考试时间和地点后，可打印或另存为 PDF。</p></div><a class="btn secondary" href="/student/registrations">返回我的报名</a></header>
 {{$ticket := .Ticket}}{{$theme := examTheme $ticket.Title}}
 <section class="panel ticket-paper">
- <header class="exam-themed exam-banner theme-{{$theme.Class}}"><span class="exam-watermark" aria-hidden="true">{{$theme.Mark}}</span><h2>{{$ticket.Title}}</h2><p>{{if .Demo}}课程设计演示凭证{{else}}校内准考凭证{{end}}</p></header>
+ <header class="exam-themed exam-banner theme-{{$theme}}">{{template "exam-emblem"}}{{template "exam-icon"}}<h2>{{$ticket.Title}}</h2><p>{{if .Demo}}课程设计演示凭证{{else}}校内准考凭证{{end}}</p></header>
  <div class="pad">
   <dl>
    <dt>考生姓名</dt><dd>{{$ticket.Student}}</dd><dt>考生编号</dt><dd>{{$ticket.Number}}</dd>

@@ -1,6 +1,8 @@
 {{define "body"}}
-<header class="section-heading"><div><h1>报名缴费</h1><p class="note">{{.Order.Title}}</p></div><ol class="steps"><li>查找场次</li><li>确认报名</li><li aria-current="step">缴费</li></ol></header>
-<section class="panel pad narrow" {{if and (eq .Order.Provider "wechat") (eq .Order.State "pending") .Order.Started}}data-payment-status="/student/pay/{{.Order.ID}}/status"{{end}}>
+<header class="section-heading"><div><h1>报名缴费</h1></div><ol class="steps"><li>查找场次</li><li>确认报名</li><li aria-current="step">缴费</li></ol></header>
+<section class="panel narrow exam-detail" {{if and (eq .Order.Provider "wechat") (eq .Order.State "pending") .Order.Started}}data-payment-status="/student/pay/{{.Order.ID}}/status"{{end}}>
+ <header class="exam-themed exam-banner theme-{{examTheme .Order.Title}}">{{template "exam-emblem"}}{{template "exam-icon"}}<h2>{{.Order.Title}}</h2></header>
+ <div class="pad">
  {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
  {{if .Message}}<p role="status">{{.Message}}</p>{{end}}
  <dl><dt>订单编号</dt><dd>{{.Order.ID}}</dd><dt>报名编号</dt><dd>{{.Order.Registration}}</dd><dt>订单金额</dt><dd>¥{{money .Order.Fee}}</dd><dt>支付截止</dt><dd>{{dateTime .Order.Expires}}</dd></dl>
@@ -19,4 +21,4 @@
  <div class="actions secondary-actions">{{if eq .Order.State "paid"}}<a class="btn" href="/student/registrations/{{.Order.Registration}}/ticket">查看准考凭证</a>{{end}}<a class="btn secondary" href="/student/registrations">返回我的报名</a>
  {{if and (eq .Order.Provider "wechat") (eq .Order.State "pending") .Order.Started}}<form data-submit-once method="post" action="/student/pay/{{.Order.ID}}/sync"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn secondary">查支付结果</button></form>{{end}}</div>
  {{if and (eq .Order.Provider "wechat") (eq .Order.State "pending") .Order.Started}}<p class="note payment-network" role="status" data-payment-network hidden>网络暂时中断，系统会继续核对这一笔订单。若已扣款，请保留订单编号。</p>{{end}}
-</section>{{end}}
+</div></section>{{end}}

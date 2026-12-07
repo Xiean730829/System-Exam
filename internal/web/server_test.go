@@ -127,7 +127,7 @@ func TestPrivateEnrollmentFlow(t *testing.T) {
 	}
 	detail := req(student, "/student/exams/EX-2601", nil)
 	r := req(student, "/student/exams/EX-2601/register", url.Values{"csrf": {csrf(detail)}})
-	if r.status != 303 || !strings.Contains(detail.body, "theme-cet") || !strings.HasPrefix(r.location, "/student/pay/EXAM") {
+	if r.status != 303 || !strings.Contains(detail.body, "theme-english") || !strings.HasPrefix(r.location, "/student/pay/EXAM") {
 		t.Fatalf("报名失败: %+v", r)
 	}
 	pay := r.location

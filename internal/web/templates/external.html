@@ -1,5 +1,5 @@
 {{define "body"}}
-<header class="section-heading"><div><h1>其他考试</h1><p class="note">查找考试官网，核对报考条件、考区和报名时间。</p></div></header>
+<header class="section-heading exam-heading"><div><h1>其他考试</h1><p class="note">选择类别与省份，核对对应考试的官方入口。</p></div></header>
 <form class="panel filters official-filters" method="get" action="/student/external">
  <label>考试关键词<input name="q" type="search" maxlength="30" value="{{.Search}}" placeholder="如 CET、软考"></label>
  <label>考试类别<select name="category"><option value="">全部类别</option>{{range (categories)}}<option {{if eq . $.State}}selected{{end}}>{{.}}</option>{{end}}</select></label>
@@ -7,9 +7,9 @@
  <div class="actions"><button class="btn">筛选考试</button><a class="btn secondary" href="/student/external">重置</a></div>
 </form>
 <div class="catalog">
- {{range .OfficialExams}}{{$theme := examTheme .Title}}<article class="panel pad exam-themed catalog-card theme-{{$theme.Class}}">
-  <span class="exam-watermark" aria-hidden="true">{{$theme.Mark}}</span>
-  <span class="note">{{.Category}} · {{.Organizer}}</span><h2>{{.Title}}</h2><p class="note">{{.Summary}}</p>
+ {{range .OfficialExams}}<article class="panel pad exam-themed catalog-card theme-{{.Theme}}">
+  {{template "exam-emblem"}}
+  <div class="catalog-label">{{template "exam-icon"}}<span>{{.Category}}</span></div><h2>{{.Title}}</h2><p class="catalog-organizer">{{.Organizer}}</p><p class="note">{{.Summary}}</p>
   <div class="actions"><a class="btn" href="/student/external/{{.ID}}/signup{{if $.Region}}?region={{$.Region}}{{end}}">报名入口</a><a class="btn secondary" href="/student/external/{{.ID}}/guide{{if $.Region}}?region={{$.Region}}{{end}}">官网公告</a></div>
  </article>{{else}}<p class="panel pad catalog-empty">没有匹配的考试。试试调整关键词或类别。</p>{{end}}
 </div>{{end}}

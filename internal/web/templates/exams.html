@@ -1,11 +1,11 @@
 {{define "body"}}
 <header class="section-heading exam-heading">
  <div><h1>考试报名</h1><p class="note">选择校内场次，确认考点和时间。</p></div>
- <a class="btn secondary" href="/student/registrations">查看我的报名</a>
+ <a class="btn secondary" href="/student/registrations">我的报名 <span aria-hidden="true">↗</span></a>
 </header>
 <form action="/student/exams" method="get" class="panel filters exam-filters" id="exam-filters">
- <label class="keyword">考试项目<input type="search" name="q" placeholder="输入考试名称或完整编号" value="{{.Search}}" maxlength="40"></label>
  <label>报考地区<select name="region" id="region"><option value="">全部地区</option>{{range .Regions}}<option {{if eq . $.Region}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+ <label class="keyword">考试项目<input type="search" name="q" placeholder="输入考试名称或完整编号" value="{{.Search}}" maxlength="40"></label>
  <label>考点<select name="venue" id="venue"><option value="">全部考点</option>{{range .Venues}}<option {{if eq . $.Venue}}selected{{end}}>{{.}}</option>{{end}}</select></label>
  <label>考试月份<input type="month" name="month" value="{{.Month}}"></label>
  <input type="hidden" name="size" value="{{.Size}}" id="exam-size">
@@ -20,7 +20,7 @@
  <div class="panel-title"><h2 tabindex="-1">考试场次</h2><span class="note result-count">按考试时间排序</span></div>
  <div class="exam-grid columns" aria-hidden="true"><span>考试日期</span><span>考试与考点</span><span>报名截止</span><span>报名费</span><span>报名状态</span><span></span></div>
  <div class="exam-slots">
- {{range .Exams}}{{$theme := examTheme .Title}}{{$progress := index $.Progress .ID}}<article class="exam-grid exam-row exam-themed theme-{{$theme.Class}}"><span class="exam-watermark" aria-hidden="true">{{$theme.Mark}}</span><time class="exam-date" datetime="{{dateISO .Starts}}" aria-label="{{date .Starts}}"><span class="exam-month">{{month .Starts}} 月</span><strong>{{day .Starts}}</strong></time><div class="exam-name"><h3>{{.Title}}</h3><p class="note">{{clock .Starts}} · {{.Region}} · {{.Venue}} <span class="code">{{.ID}}</span>{{if .ClassID}} <span class="scope-tag">班级专场</span>{{end}}</p></div><span class="deadline">{{dateTime .Closes}}</span><span class="fee">¥{{money .Fee}}</span>{{if eq $progress.State "confirmed"}}<span class="badge">已确认</span><a class="btn secondary row-action" href="/student/registrations/{{$progress.Registration}}/ticket" aria-label="查看凭证 {{.Title}} {{date .Starts}}">查看凭证</a>
+ {{range .Exams}}{{$theme := examTheme .Title}}{{$progress := index $.Progress .ID}}<article class="exam-grid exam-row exam-themed theme-{{$theme}}">{{template "exam-emblem"}}<time class="exam-date" datetime="{{dateISO .Starts}}" aria-label="{{date .Starts}}"><span class="exam-month">{{month .Starts}} 月</span><strong>{{day .Starts}}</strong></time><div class="exam-name">{{template "exam-icon"}}<div><h3>{{.Title}}</h3><p class="note">{{clock .Starts}} · {{.Region}} · {{.Venue}} <span class="code">{{.ID}}</span>{{if .ClassID}} <span class="scope-tag">班级专场</span>{{end}}</p></div></div><span class="deadline">{{dateTime .Closes}}</span><span class="fee">¥{{money .Fee}}</span>{{if eq $progress.State "confirmed"}}<span class="badge">已确认</span><a class="btn secondary row-action" href="/student/registrations/{{$progress.Registration}}/ticket" aria-label="查看凭证 {{.Title}} {{date .Starts}}">查看凭证</a>
  {{else if and (eq $progress.State "pending") $progress.OrderID}}<span class="badge registration-pending">{{if le $progress.Expires $.Now}}待核对{{else}}待缴费{{end}}</span><a class="btn secondary row-action" href="/student/pay/{{$progress.OrderID}}" aria-label="{{if le $progress.Expires $.Now}}查看订单{{else}}继续缴费{{end}} {{.Title}} {{date .Starts}}">{{if le $progress.Expires $.Now}}查看订单{{else}}继续缴费{{end}}</a>
  {{else}}<span class="badge {{if or (gt .Opens $.Now) (le .Closes $.Now) (le .Remaining 0)}}registration-expired{{end}}">{{if and (le .Opens $.Now) (gt .Closes $.Now) (gt .Remaining 0)}}余 {{.Remaining}} 位{{else}}{{examStatus . $.Now}}{{end}}</span><a class="btn secondary row-action" href="/student/exams/{{.ID}}" aria-label="查看场次 {{.Title}} {{date .Starts}} {{.Venue}}">查看场次</a>{{end}}</article>{{end}}
  {{range slots .Size (len .Exams)}}<div class="exam-row blank" aria-hidden="true"></div>{{end}}
