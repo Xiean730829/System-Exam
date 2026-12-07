@@ -1,0 +1,165 @@
+package web
+
+import (
+	"database/sql"
+	"errors"
+	"net/http"
+	"net/url"
+	"path"
+	"strings"
+	"time"
+
+	"github.com/Xiean730829/System-Exam/internal/auth"
+	"github.com/Xiean730829/System-Exam/internal/store"
+)
+
+func loginPath(role string) string {
+	if role == "teacher" {
+		return "/teacher/login"
+	}
+	return "/login"
+}
+
+func loginReturn(role, raw string) string {
+	if len(raw) > 1000 {
+		return ""
+	}
+	target, err := url.ParseRequestURI(raw)
+	if err != nil || target.IsAbs() || target.Host != "" || target.RawPath != "" ||
+		target.Path != path.Clean(target.Path) || strings.ContainsAny(target.Path, "\\%") {
+		return ""
+	}
+	switch role {
+	case "student":
+		if !strings.HasPrefix(target.Path, "/student/") ||
+			strings.HasSuffix(target.Path, "/qr") || strings.HasSuffix(target.Path, "/status") {
+			return ""
+		}
+	case "teacher":
+		if !strings.HasPrefix(target.Path, "/teacher/") || target.Path == "/teacher/login" {
+			return ""
+		}
+	default:
+		return ""
+	}
+	query := target.Query()
+	query.Del("fragment")
+	query.Del("export")
+	target.RawQuery = query.Encode()
+	target.ForceQuery = false
+	return target.RequestURI()
+}
+
+func (s *Server) requireLogin(w http.ResponseWriter, r *http.Request, role string) {
+	target := loginPath(role)
+	query := url.Values{}
+	if r.Method == http.MethodGet {
+		if back := loginReturn(role, r.URL.RequestURI()); back != "" && back != home(role) {
+			query.Set("next", back)
+		}
+	}
+	if r.Method != http.MethodGet || (role != "" && s.cookies.Read(r, "session") != "") {
+		query.Set("expired", "1")
+	}
+	if len(query) != 0 {
+		target += "?" + query.Encode()
+	}
+	http.Redirect(w, r, target, http.StatusSeeOther)
+}
+
+func loginData(role, back string) Data {
+	title := "学生登录"
+	if role == "teacher" {
+		title = "教师登录"
+	}
+	return Data{Title: title, LoginRole: role, LoginAction: loginPath(role), ReturnTo: back}
+}
+
+func (s *Server) loginPage(role string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		back := loginReturn(role, r.URL.Query().Get("next"))
+		u, err := s.user(r)
+		if err == nil && u.Role == role {
+			http.Redirect(w, r, firstTarget(back, home(role)), http.StatusSeeOther)
+			return
+		}
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			s.dbError(w, r, store.User{}, err)
+			return
+		}
+		d := loginData(role, back)
+		switch q := r.URL.Query(); {
+		case q.Get("registered") == "1" && role == "student":
+			d.Message = "学生账号已创建，请登录。"
+		case q.Get("password") == "changed":
+			d.Message = "密码已更新，请重新登录。"
+		case q.Get("expired") == "1":
+			d.Message = "登录状态已失效。请重新登录，再核对上一次操作的结果。"
+		case u.ID != 0:
+			d.Message = "登录此入口后，此浏览器会切换账号。"
+		}
+		s.view(w, r, "login", d, 0)
+	}
+}
+
+func firstTarget(back, fallback string) string {
+	if back == "" {
+		return fallback
+	}
+	return back
+}
+
+func (s *Server) login(role string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.cookies.Check(w, r) {
+			s.fail(w, r, store.User{}, 403, "页面令牌无效，请刷新后重试。")
+			return
+		}
+		name := strings.ToLower(strings.TrimSpace(r.PostForm.Get("username")))
+		d := loginData(role, loginReturn(role, r.PostForm.Get("next")))
+		d.Username = trim(name, 64)
+		now := time.Now()
+		if !s.limiter.Allow("login-ip:"+s.clientIP(r), 30, 10*time.Minute, now) ||
+			!s.limiter.Allow("login-user:"+d.Username, 8, 10*time.Minute, now) {
+			w.Header().Set("Retry-After", "600")
+			d.Error = "尝试次数过多，请稍后重试。"
+			s.view(w, r, "login", d, http.StatusTooManyRequests)
+			return
+		}
+		if !s.takeSlot(w, r, store.User{}, s.authWork, "登录请求较多，请稍后重试。") {
+			return
+		}
+		defer func() { <-s.authWork }()
+		user, err := s.config.Store.UserByUsername(r.Context(), d.Username)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			s.dbError(w, r, store.User{}, err)
+			return
+		}
+		hash := s.dummyHash
+		if err == nil {
+			hash = user.Password
+		}
+		password := r.PostForm.Get("password")
+		valid := s.verifyAccountPassword(name, password, hash)
+		if !valid || user.Role != role {
+			d.Error = "账号或密码错误，请确认使用对应的登录入口。"
+			s.view(w, r, "login", d, http.StatusUnauthorized)
+			return
+		}
+		lifetime := auth.SessionLifetime
+		if role == "teacher" {
+			lifetime = 2 * time.Hour
+		}
+		token, previous := auth.Token(), ""
+		if old := s.cookies.Read(r, "session"); old != "" {
+			previous = auth.TokenHash(old)
+		}
+		if err = s.config.Store.CreateSession(r.Context(), user.ID, user.Password, auth.TokenHash(token), previous, time.Now().Add(lifetime)); err != nil {
+			s.dbError(w, r, store.User{}, err)
+			return
+		}
+		s.cookies.Set(w, "session", token, int(lifetime.Seconds()))
+		s.cookies.Set(w, "csrf", auth.Token(), int(lifetime.Seconds()))
+		http.Redirect(w, r, firstTarget(d.ReturnTo, home(role)), http.StatusSeeOther)
+	}
+}

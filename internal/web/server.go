@@ -23,7 +23,7 @@ import (
 	"github.com/Xiean730829/System-Exam/internal/store"
 )
 
-//go:embed templates/*.html static/*
+//go:embed templates/*.html static
 var assets embed.FS
 
 var zone = time.FixedZone("Asia/Shanghai", 8*3600)
@@ -79,6 +79,8 @@ type Data struct {
 	ReviewToken                                                                                        string
 	Email, Username, DisplayName, DemoCode                                                             string
 	RegistrationAvailable, VerifyEmail, RecoveryEnabled                                                bool
+	LoginRole, LoginAction, ReturnTo                                                                   string
+	ReviewDeadline                                                                                     int64
 }
 type action func(http.ResponseWriter, *http.Request, store.User)
 
@@ -87,6 +89,12 @@ func New(c Config) (http.Handler, error) {
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil ||
 		parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
 		return nil, errors.New("EXAM_ORIGIN 必须为无路径的完整站点 Origin")
+	}
+	if parsed.Scheme == "http" && !net.ParseIP(parsed.Hostname()).IsLoopback() {
+		return nil, errors.New("HTTP 模式只适用于本机回环地址")
+	}
+	if c.Demo && (parsed.Scheme != "http" || c.TrustProxy) {
+		return nil, errors.New("演示账号仅允许本机直连 HTTP")
 	}
 	s := &Server{config: c, cookies: auth.Cookies{Secure: parsed.Scheme == "https", Origin: c.Origin}, host: parsed.Host, template: map[string]*template.Template{}, publishKey: auth.Token(), authWork: make(chan struct{}, 6), bookings: make(chan struct{}, 24)}
 	s.dummyHash, err = auth.HashPassword(auth.Token())
@@ -145,10 +153,16 @@ func New(c Config) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
+	staticHandler, err := publicAssets(static)
+	if err != nil {
+		return nil, err
+	}
+	mux.Handle("GET /static/", staticHandler)
 	mux.HandleFunc("GET /{$}", s.root)
-	mux.HandleFunc("GET /login", s.loginPage)
-	mux.HandleFunc("POST /login", s.login)
+	mux.HandleFunc("GET /login", s.loginPage("student"))
+	mux.HandleFunc("POST /login", s.login("student"))
+	mux.HandleFunc("GET /teacher/login", s.loginPage("teacher"))
+	mux.HandleFunc("POST /teacher/login", s.login("teacher"))
 	mux.HandleFunc("GET /register", s.registerPage)
 	mux.HandleFunc("POST /register/code", s.sendRegistrationCode)
 	mux.HandleFunc("POST /register", s.register)
@@ -201,11 +215,17 @@ func (s *Server) headers(next http.Handler) http.Handler {
 		// Keep the origin on same-site form POSTs while omitting paths and reset tokens.
 		w.Header().Set("Referrer-Policy", "strict-origin")
 		w.Header().Set("Cache-Control", "no-store")
-		if s.cookies.Secure || (r.URL.Path == "/payments/wechat/notify" && s.config.NotifyHost != "") {
+		secure := s.secureTransport(r)
+		if secure {
 			w.Header().Set("Strict-Transport-Security", "max-age=31536000")
 		}
 		if r.Host != s.host && !(r.URL.Path == "/payments/wechat/notify" && r.Host == s.config.NotifyHost) {
 			http.Error(w, "站点地址不匹配", http.StatusMisdirectedRequest)
+			return
+		}
+		notify := r.URL.Path == "/payments/wechat/notify" && s.config.NotifyHost != ""
+		if (s.cookies.Secure || notify) && !secure {
+			http.Error(w, "请通过 HTTPS 入口访问", http.StatusBadRequest)
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -265,7 +285,7 @@ func (s *Server) protect(role string, handler action) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		u, err := s.user(r)
 		if errors.Is(err, sql.ErrNoRows) {
-			http.Redirect(w, r, "/login", http.StatusSeeOther)
+			s.requireLogin(w, r, role)
 			return
 		}
 		if err != nil {
@@ -301,58 +321,6 @@ func home(role string) string {
 	}
 	return "/student/exams"
 }
-func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
-	if u, err := s.user(r); err == nil {
-		http.Redirect(w, r, home(u.Role), 303)
-		return
-	}
-	d := Data{Title: "登录"}
-	if r.URL.Query().Get("registered") == "1" {
-		d.Message = "学生账号已创建，请登录。"
-	} else if r.URL.Query().Get("password") == "changed" {
-		d.Message = "密码已更新，请重新登录。"
-	}
-	s.view(w, r, "login", d, 0)
-}
-func (s *Server) login(w http.ResponseWriter, r *http.Request) {
-	if !s.cookies.Check(w, r) {
-		s.fail(w, r, store.User{}, 403, "页面令牌无效，请刷新后重试。")
-		return
-	}
-	name := strings.ToLower(strings.TrimSpace(r.PostForm.Get("username")))
-	now := time.Now()
-	if len(name) > 64 || !s.limiter.Allow("login-ip:"+s.clientIP(r), 30, 10*time.Minute, now) ||
-		!s.limiter.Allow("login-user:"+name, 8, 10*time.Minute, now) {
-		s.fail(w, r, store.User{}, 429, "尝试次数过多，请稍后重试。")
-		return
-	}
-	if !s.takeSlot(w, r, store.User{}, s.authWork, "登录请求较多，请稍后重试。") {
-		return
-	}
-	defer func() { <-s.authWork }()
-	user, err := s.config.Store.UserByUsername(r.Context(), name)
-	hash := s.dummyHash
-	if err == nil {
-		hash = user.Password
-	}
-	password := r.PostForm.Get("password")
-	valid := s.verifyAccountPassword(name, password, hash)
-	if err != nil || !valid {
-		s.view(w, r, "login", Data{Title: "登录", Error: "账号或密码错误。"}, 401)
-		return
-	}
-	token := auth.Token()
-	if err = s.config.Store.CreateSession(r.Context(), user.ID, user.Password, auth.TokenHash(token), now.Add(auth.SessionLifetime)); err != nil {
-		s.dbError(w, r, user, err)
-		return
-	}
-	if old := s.cookies.Read(r, "session"); old != "" {
-		_ = s.config.Store.DeleteSession(r.Context(), auth.TokenHash(old))
-	}
-	s.cookies.Set(w, "session", token, int(auth.SessionLifetime.Seconds()))
-	s.cookies.Set(w, "csrf", auth.Token(), int(auth.SessionLifetime.Seconds()))
-	http.Redirect(w, r, home(user.Role), 303)
-}
 func (s *Server) logout(w http.ResponseWriter, r *http.Request, u store.User) {
 	if err := s.config.Store.DeleteSession(r.Context(), auth.TokenHash(s.cookies.Read(r, "session"))); err != nil {
 		s.dbError(w, r, u, err)
@@ -360,22 +328,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request, u store.User) {
 	}
 	s.cookies.Set(w, "session", "", -1)
 	s.cookies.Set(w, "csrf", "", -1)
-	http.Redirect(w, r, "/login", 303)
-}
-func (s *Server) clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	if s.config.TrustProxy && net.ParseIP(host).IsLoopback() {
-		// The loopback proxy must replace X-Real-IP with the single observed address.
-		if values := r.Header.Values("X-Real-IP"); len(values) == 1 {
-			if client := net.ParseIP(values[0]); client != nil {
-				return client.String()
-			}
-		}
-	}
-	return host
+	http.Redirect(w, r, loginPath(u.Role), 303)
 }
 func trim(v string, max int) string {
 	v = strings.TrimSpace(v)

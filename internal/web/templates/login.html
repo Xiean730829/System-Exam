@@ -1,18 +1,18 @@
 {{define "body"}}<section class="panel auth-layout">
  <aside class="auth-cover">
-  <div class="auth-cover-content"><span class="auth-cover-brand">校园考务</span><h1>考试报名<br>与成绩查询</h1><p>校园课程设计演示</p></div>
+  <div class="auth-cover-content"><h1>考试报名<br>与成绩查询</h1>{{if .Demo}}<p>校园课程设计演示</p>{{end}}</div>
  </aside>
  <div class="auth-pane">
-  <header><h2>账号登录</h2><p class="note">学生和教师使用同一个登录入口。</p></header>
+  <header><h2>{{.Title}}</h2><p class="note">{{if eq .LoginRole "teacher"}}使用考务管理员开通的教师账号。{{else}}查看考位、报名记录和个人成绩。{{end}}</p></header>
   {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
   {{if .Message}}<p class="success" role="status">{{.Message}}</p>{{end}}
-  <form class="form-stack auth-form" method="post" action="/login">
-   <input type="hidden" name="csrf" value="{{.CSRF}}">
-   <label>登录名<input name="username" maxlength="64" autocomplete="username" required></label>
-   <label>密码<input name="password" type="password" autocomplete="current-password" required></label>
+  <form class="form-stack auth-form" method="post" action="{{.LoginAction}}">
+   <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="next" value="{{.ReturnTo}}">
+   <label>登录名<input name="username" value="{{.Username}}" maxlength="64" autocomplete="username" required></label>
+   <label>密码<input name="password" type="password" maxlength="128" autocomplete="current-password" required></label>
    <button type="submit" class="btn auth-submit">登录</button>
   </form>
-  <div class="auth-links"><a class="text-button" href="/register">注册学生账号</a><a class="text-button" href="/recovery">找回账号</a></div>
-  {{if .Demo}}<div class="demo demo-accounts"><span>教师演示初始账号 <code>admin</code> / <code>admin123</code></span><span>学生演示初始账号 <code>student</code> / <code>Classroom-demo-2026!</code></span></div>{{end}}
+  <div class="auth-links">{{if eq .LoginRole "student"}}<a class="text-button" href="/register">注册学生账号</a><a class="text-button" href="/teacher/login">教师入口</a>{{else}}<a class="text-button" href="/login">学生入口</a>{{end}}<a class="text-button" href="/recovery">找回账号</a></div>
+  {{if .Demo}}<div class="demo demo-accounts">{{if eq .LoginRole "teacher"}}<span>教师演示账号 <code>admin</code> / <code>admin123</code></span>{{else}}<span>学生演示账号 <code>student</code> / <code>Classroom-demo-2026!</code></span>{{end}}</div>{{end}}
  </div>
 </section>{{end}}

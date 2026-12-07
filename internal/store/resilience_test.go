@@ -30,7 +30,7 @@ func TestBackupAndPasswordRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.CreateSession(ctx, user.ID, user.Password, "session", now.Add(time.Hour)); err != nil {
+	if err = s.CreateSession(ctx, user.ID, user.Password, "session", "", now.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.SaveReset(ctx, user.ID, "older-link", now, now.Add(time.Hour)); err != nil {
@@ -57,7 +57,7 @@ func TestBackupAndPasswordRecovery(t *testing.T) {
 	if _, err = copy.SessionUser(ctx, "session", now); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("backup preserves live session: %v", err)
 	}
-	if err = copy.Reset(ctx, "older-link", "invalid", now); !errors.Is(err, sql.ErrNoRows) {
+	if _, err = copy.Reset(ctx, "older-link", "invalid", now); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("backup preserves recovery token: %v", err)
 	}
 	if _, err = copy.AdmissionTicket(ctx, user.ID, "BM-DEMO"); err != nil {
@@ -66,11 +66,11 @@ func TestBackupAndPasswordRecovery(t *testing.T) {
 	if _, err = s.SessionUser(ctx, "session", now); err != nil {
 		t.Fatalf("backup changed live sessions: %v", err)
 	}
-	if err = s.Reset(ctx, "older-link", "changed-hash", now); err != nil {
-		t.Fatalf("failed delivery invalidated the earlier link: %v", err)
+	if role, err := s.Reset(ctx, "older-link", "changed-hash", now); err != nil || role != "student" {
+		t.Fatalf("reset role = %q, error = %v", role, err)
 	}
 	for _, token := range []string{"older-link", "another-link"} {
-		if err = s.Reset(ctx, token, "invalid", now); !errors.Is(err, sql.ErrNoRows) {
+		if _, err = s.Reset(ctx, token, "invalid", now); !errors.Is(err, sql.ErrNoRows) {
 			t.Fatalf("reset token survives successful reset: %v", err)
 		}
 	}

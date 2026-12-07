@@ -149,9 +149,15 @@ func (s *Store) CreateUser(ctx context.Context, u User) error {
 	_, err := s.ExecContext(ctx, "INSERT INTO users(username,name,email,student_no,role,password_hash) VALUES(?,?,?,NULLIF(?,''),?,?)", u.Username, u.Name, u.Email, u.StudentNo, u.Role, u.Password)
 	return err
 }
-func (s *Store) CreateSession(ctx context.Context, userID int64, expectedHash, sessionHash string, expires time.Time) error {
-	res, err := s.ExecContext(ctx, "INSERT INTO sessions SELECT ?,id,? FROM users WHERE id=? AND password_hash=?", sessionHash, expires.Unix(), userID, expectedHash)
-	return requireChange(res, err)
+func (s *Store) CreateSession(ctx context.Context, userID int64, expectedHash, sessionHash, previousHash string, expires time.Time) error {
+	return s.Transaction(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, "INSERT INTO sessions SELECT ?,id,? FROM users WHERE id=? AND password_hash=?", sessionHash, expires.Unix(), userID, expectedHash)
+		if err = requireChange(res, err); err != nil || previousHash == "" {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "DELETE FROM sessions WHERE token_hash=?", previousHash)
+		return err
+	})
 }
 func (s *Store) DeleteSession(ctx context.Context, hash string) error {
 	_, err := s.ExecContext(ctx, "DELETE FROM sessions WHERE token_hash=?", hash)
@@ -169,10 +175,12 @@ func (s *Store) RevokeResetToken(ctx context.Context, hash string) error {
 	return err
 }
 
-func (s *Store) Reset(ctx context.Context, token, password string, now time.Time) error {
-	return s.Transaction(ctx, func(tx *sql.Tx) error {
+func (s *Store) Reset(ctx context.Context, token, password string, now time.Time) (string, error) {
+	var role string
+	err := s.Transaction(ctx, func(tx *sql.Tx) error {
 		var id int64
-		if err := tx.QueryRowContext(ctx, "SELECT user_id FROM reset_tokens WHERE token_hash=? AND expires_at>?", token, now.Unix()).Scan(&id); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT u.id,u.role FROM reset_tokens t JOIN users u ON u.id=t.user_id
+			WHERE t.token_hash=? AND t.expires_at>?`, token, now.Unix()).Scan(&id, &role); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, "UPDATE users SET password_hash=? WHERE id=?", password, id); err != nil {
@@ -180,6 +188,7 @@ func (s *Store) Reset(ctx context.Context, token, password string, now time.Time
 		}
 		return revokeAccountAccess(ctx, tx, id)
 	})
+	return role, err
 }
 func (s *Store) CleanAuth(ctx context.Context, now time.Time) error {
 	return s.Transaction(ctx, func(tx *sql.Tx) error {
@@ -319,6 +328,17 @@ func (s *Store) Regions(ctx context.Context) (map[string][]string, error) {
 	}
 	return data, rows.Err()
 }
+
+// The sample registration identifies databases seeded before the explicit marker.
+const demoSeededSQL = `SELECT EXISTS(SELECT 1 FROM settings WHERE key='demo_seeded')
+	OR EXISTS(SELECT 1 FROM registrations WHERE id='BM-DEMO')`
+
+func (s *Store) DemoSeeded(ctx context.Context) (bool, error) {
+	var seeded bool
+	err := s.QueryRowContext(ctx, demoSeededSQL).Scan(&seeded)
+	return seeded, err
+}
+
 func (s *Store) SeedDemo(ctx context.Context, studentHash, adminHash string, now time.Time) error {
 	return s.Transaction(ctx, func(tx *sql.Tx) error {
 		var mode string
@@ -330,6 +350,18 @@ func (s *Store) SeedDemo(ctx context.Context, studentHash, adminHash string, now
 		}
 		var count int
 		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM users").Scan(&count); err != nil {
+			return err
+		}
+		if count != 0 {
+			var seeded bool
+			if err := tx.QueryRowContext(ctx, demoSeededSQL).Scan(&seeded); err != nil {
+				return err
+			}
+			if !seeded {
+				return errors.New("演示初始化需要空数据库或已初始化的演示数据库")
+			}
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO settings VALUES('demo_seeded','1') ON CONFLICT DO NOTHING"); err != nil {
 			return err
 		}
 		if count != 0 {

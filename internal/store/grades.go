@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"time"
 )
 
@@ -63,8 +64,18 @@ func (s *Store) SaveGrade(ctx context.Context, teacher int64, exam, registration
 	})
 }
 
-func (s *Store) Publish(ctx context.Context, teacher int64, exam string, revision int64, now time.Time) error {
+var ErrSessionExpired = errors.New("教师会话已失效")
+
+func (s *Store) Publish(ctx context.Context, teacher int64, tokenHash, exam string, revision int64, now time.Time) error {
 	return s.Transaction(ctx, func(tx *sql.Tx) error {
+		var active bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sessions s JOIN users u ON u.id=s.user_id
+			WHERE s.token_hash=? AND u.id=? AND u.role='teacher' AND s.expires_at>?)`, tokenHash, teacher, now.Unix()).Scan(&active); err != nil {
+			return err
+		}
+		if !active {
+			return ErrSessionExpired
+		}
 		// Verify the reviewed revision and completeness within the same write transaction.
 		result, err := tx.ExecContext(ctx, `UPDATE exams SET published_at=?
 			WHERE id=? AND teacher_id=? AND ends_at<=? AND published_at IS NULL

@@ -1,6 +1,8 @@
 {{define "body"}}
-<header class="section-heading"><div><h1>报名缴费</h1><p class="note">{{.Order.Title}}</p></div><ol class="steps"><li>查找场次</li><li>确认报名</li><li aria-current="step">缴费</li></ol></header>
-<section class="panel pad narrow" {{if and (eq .Order.Provider "wechat") (eq .Order.State "pending") .Order.CodeURL}}data-payment-status="/student/pay/{{.Order.ID}}/status"{{end}}>
+<header class="section-heading"><div><h1>报名缴费</h1></div><ol class="steps"><li>查找场次</li><li>确认报名</li><li aria-current="step">缴费</li></ol></header>
+<section class="panel narrow exam-detail" {{if and (eq .Order.Provider "wechat") (eq .Order.State "pending") .Order.Started}}data-payment-status="/student/pay/{{.Order.ID}}/status"{{end}}>
+ <header class="exam-themed exam-banner theme-{{examTheme .Order.Title}}">{{template "exam-emblem"}}{{template "exam-icon"}}<h2>{{.Order.Title}}</h2></header>
+ <div class="pad">
  {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
  {{if .Message}}<p role="status">{{.Message}}</p>{{end}}
  <dl><dt>订单编号</dt><dd>{{.Order.ID}}</dd><dt>报名编号</dt><dd>{{.Order.Registration}}</dd><dt>订单金额</dt><dd>¥{{money .Order.Fee}}</dd><dt>支付截止</dt><dd>{{dateTime .Order.Expires}}</dd></dl>
@@ -9,13 +11,14 @@
  {{else if le .Order.Expires .Now}}<p class="note">支付时间已结束，正在核对订单状态。若已扣款，请保留上方订单编号。</p>
  {{else if eq .Order.Provider "mock"}}
   <h2>模拟缴费</h2><p class="note">课程演示订单，金额仅用于演示。</p>
-  {{if .Order.Started}}<form class="actions" method="post" action="/student/pay/{{.Order.ID}}/mock"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn" name="result" value="success">模拟支付成功</button><button class="btn secondary" name="result" value="failure">模拟支付失败</button></form>
-  {{else}}<form method="post" action="/student/pay/{{.Order.ID}}/open"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn">模拟扫码</button></form>{{end}}
+  {{if .Order.Started}}<form data-submit-once class="actions" method="post" action="/student/pay/{{.Order.ID}}/mock"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn" name="result" value="success">模拟支付成功</button><button class="btn secondary" name="result" value="failure">模拟支付失败</button></form>
+  {{else}}<form data-submit-once method="post" action="/student/pay/{{.Order.ID}}/open"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn">模拟扫码</button></form>{{end}}
  {{else}}
   <h2>微信扫码支付</h2>
   {{if .Order.CodeURL}}<img class="qr" src="/student/pay/{{.Order.ID}}/qr" width="240" height="240" alt="使用微信扫一扫付款"><p class="note">付款后请等待系统核对。若微信已扣款但这里仍显示待缴费，请点击「查支付结果」。</p>
-  {{else}}<form method="post" action="/student/pay/{{.Order.ID}}/open"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn">生成微信支付二维码</button></form>{{end}}
+  {{else}}<form data-submit-once method="post" action="/student/pay/{{.Order.ID}}/open"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn">生成微信支付二维码</button></form>{{end}}
  {{end}}
  <div class="actions secondary-actions">{{if eq .Order.State "paid"}}<a class="btn" href="/student/registrations/{{.Order.Registration}}/ticket">查看准考凭证</a>{{end}}<a class="btn secondary" href="/student/registrations">返回我的报名</a>
- {{if and (eq .Order.Provider "wechat") (eq .Order.State "pending") .Order.Started}}<form method="post" action="/student/pay/{{.Order.ID}}/sync"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn secondary">查支付结果</button></form>{{end}}</div>
-</section>{{end}}
+ {{if and (eq .Order.Provider "wechat") (eq .Order.State "pending") .Order.Started}}<form data-submit-once method="post" action="/student/pay/{{.Order.ID}}/sync"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn secondary">查支付结果</button></form>{{end}}</div>
+ {{if and (eq .Order.Provider "wechat") (eq .Order.State "pending") .Order.Started}}<p class="note payment-network" role="status" data-payment-network hidden>网络暂时中断，系统会继续核对这一笔订单。若已扣款，请保留订单编号。</p>{{end}}
+</div></section>{{end}}

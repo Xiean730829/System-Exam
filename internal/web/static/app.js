@@ -11,9 +11,9 @@ if (form) {
 
   function pageSize() {
     if (window.innerWidth <= 680) {
-      if (window.innerHeight >= 900) return 4;
-      if (window.innerHeight >= 785) return 3;
-      return window.innerHeight >= 650 ? 2 : 1;
+      if (window.innerHeight >= 820) return 4;
+      if (window.innerHeight >= 740) return 3;
+      return window.innerHeight >= 660 ? 2 : 1;
     }
     if (window.innerHeight >= 735) return 5;
     if (window.innerHeight >= 645) return 4;
@@ -38,6 +38,11 @@ if (form) {
     inFlight?.abort();
     const controller = new AbortController();
     inFlight = controller;
+    let timedOut = false;
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 8000);
     const requestURL = new URL(destination);
     requestURL.searchParams.delete("fragment");
     if (!syncForm) requestURL.searchParams.set("fragment", "1");
@@ -46,6 +51,7 @@ if (form) {
 
     try {
       const reply = await fetch(requestURL, {signal: controller.signal, headers: {"Accept": "text/html"}});
+      if (inFlight !== controller) return;
       const shownURL = new URL(reply.url);
       if (shownURL.origin === location.origin && shownURL.pathname === "/login") {
         location.assign(shownURL);
@@ -71,10 +77,11 @@ if (form) {
       if (focus) result.querySelector("h2").focus({preventScroll: true});
       retry = undefined;
     } catch (error) {
-      if (inFlight !== controller || error.name === "AbortError") return;
+      if (inFlight !== controller || (error.name === "AbortError" && !timedOut)) return;
       retry = () => update(destination, {syncForm, replace, focus});
       feedback.hidden = false;
     } finally {
+      clearTimeout(timeout);
       if (inFlight === controller) result.removeAttribute("aria-busy");
     }
   }
@@ -117,23 +124,78 @@ if (form) {
 
 const checkout = document.querySelector("[data-payment-status]");
 if (checkout) {
-  const ticker = setInterval(async () => {
-    if (document.hidden) return;
+  const network = checkout.querySelector("[data-payment-network]");
+  const statusURL = new URL(checkout.dataset.paymentStatus, location.origin);
+  let timer;
+  let running = false;
+  let finished = false;
+  let delay = 3000;
+
+  function schedule(wait) {
+    clearTimeout(timer);
+    if (!running && !finished && !document.hidden && navigator.onLine) {
+      timer = setTimeout(checkStatus, wait);
+    }
+  }
+
+  async function checkStatus() {
+    running = true;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 6000);
     try {
-      const response = await fetch(checkout.dataset.paymentStatus, {headers: {"Accept": "application/json"}});
-      if (response.redirected) {
-        clearInterval(ticker);
-        location.assign(response.url);
+      const response = await fetch(statusURL, {signal: controller.signal, headers: {"Accept": "application/json"}});
+      const returned = new URL(response.url);
+      if (returned.origin === location.origin && returned.pathname === "/login") {
+        finished = true;
+        returned.searchParams.set("next", location.pathname);
+        returned.searchParams.set("expired", "1");
+        location.assign(returned);
         return;
       }
-      if (response.ok && (await response.json()).state !== "pending") {
-        clearInterval(ticker);
+      if (!response.ok || returned.href !== statusURL.href) throw new Error("无法查看订单状态");
+      const {state} = await response.json();
+      if (state === "paid" || state === "closed") {
+        finished = true;
         location.reload();
+      } else if (state !== "pending") {
+        throw new Error("无法识别订单状态");
       }
+      network.hidden = true;
+      delay = 3000;
     } catch {
-      // A later local status check can recover from a temporary network error.
+      network.hidden = false;
+      delay = Math.min(delay * 2, 30000);
+    } finally {
+      clearTimeout(timeout);
+      running = false;
+      schedule(delay);
     }
-  }, 3000);
+  }
+
+  function resume() {
+    if (!navigator.onLine) network.hidden = false;
+    schedule(0);
+  }
+  window.addEventListener("online", resume);
+  window.addEventListener("offline", resume);
+  document.addEventListener("visibilitychange", resume);
+  schedule(delay);
+}
+
+for (const once of document.querySelectorAll("form[data-submit-once]")) {
+  let sent = false;
+  once.addEventListener("submit", event => {
+    if (sent) {
+      event.preventDefault();
+      return;
+    }
+    sent = true;
+    event.submitter?.setAttribute("aria-disabled", "true");
+  });
+  window.addEventListener("pageshow", () => {
+    sent = false;
+    once.querySelector("[aria-disabled=true]")?.removeAttribute("aria-disabled");
+  });
 }
 
 document.querySelector("[data-print-ticket]")?.addEventListener("click", () => window.print());
