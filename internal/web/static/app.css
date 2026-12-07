@@ -273,3 +273,6 @@ tbody tr:last-child td { border-bottom: 0; }
 @media print { .skip-link { display: none; } }
 .exam-feedback { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 13px; }
 .exam-feedback .btn { flex-shrink: 0; }
+
+[data-submit-once] button[aria-disabled=true] { opacity: .62; cursor: wait; }
+.payment-network { margin-top: 10px; }
