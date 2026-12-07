@@ -11,9 +11,9 @@ if (form) {
 
   function pageSize() {
     if (window.innerWidth <= 680) {
-      if (window.innerHeight >= 900) return 4;
-      if (window.innerHeight >= 785) return 3;
-      return window.innerHeight >= 650 ? 2 : 1;
+      if (window.innerHeight >= 820) return 4;
+      if (window.innerHeight >= 740) return 3;
+      return window.innerHeight >= 660 ? 2 : 1;
     }
     if (window.innerHeight >= 735) return 5;
     if (window.innerHeight >= 645) return 4;

@@ -175,10 +175,12 @@ func (s *Store) RevokeResetToken(ctx context.Context, hash string) error {
 	return err
 }
 
-func (s *Store) Reset(ctx context.Context, token, password string, now time.Time) error {
-	return s.Transaction(ctx, func(tx *sql.Tx) error {
+func (s *Store) Reset(ctx context.Context, token, password string, now time.Time) (string, error) {
+	var role string
+	err := s.Transaction(ctx, func(tx *sql.Tx) error {
 		var id int64
-		if err := tx.QueryRowContext(ctx, "SELECT user_id FROM reset_tokens WHERE token_hash=? AND expires_at>?", token, now.Unix()).Scan(&id); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT u.id,u.role FROM reset_tokens t JOIN users u ON u.id=t.user_id
+			WHERE t.token_hash=? AND t.expires_at>?`, token, now.Unix()).Scan(&id, &role); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, "UPDATE users SET password_hash=? WHERE id=?", password, id); err != nil {
@@ -186,6 +188,7 @@ func (s *Store) Reset(ctx context.Context, token, password string, now time.Time
 		}
 		return revokeAccountAccess(ctx, tx, id)
 	})
+	return role, err
 }
 func (s *Store) CleanAuth(ctx context.Context, now time.Time) error {
 	return s.Transaction(ctx, func(tx *sql.Tx) error {

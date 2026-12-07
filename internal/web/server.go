@@ -153,7 +153,11 @@ func New(c Config) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
+	staticHandler, err := publicAssets(static)
+	if err != nil {
+		return nil, err
+	}
+	mux.Handle("GET /static/", staticHandler)
 	mux.HandleFunc("GET /{$}", s.root)
 	mux.HandleFunc("GET /login", s.loginPage("student"))
 	mux.HandleFunc("POST /login", s.login("student"))
@@ -211,7 +215,8 @@ func (s *Server) headers(next http.Handler) http.Handler {
 		// Keep the origin on same-site form POSTs while omitting paths and reset tokens.
 		w.Header().Set("Referrer-Policy", "strict-origin")
 		w.Header().Set("Cache-Control", "no-store")
-		if s.secureTransport(r) {
+		secure := s.secureTransport(r)
+		if secure {
 			w.Header().Set("Strict-Transport-Security", "max-age=31536000")
 		}
 		if r.Host != s.host && !(r.URL.Path == "/payments/wechat/notify" && r.Host == s.config.NotifyHost) {
@@ -219,7 +224,7 @@ func (s *Server) headers(next http.Handler) http.Handler {
 			return
 		}
 		notify := r.URL.Path == "/payments/wechat/notify" && s.config.NotifyHost != ""
-		if (s.cookies.Secure || notify) && !s.secureTransport(r) {
+		if (s.cookies.Secure || notify) && !secure {
 			http.Error(w, "请通过 HTTPS 入口访问", http.StatusBadRequest)
 			return
 		}

@@ -41,14 +41,16 @@ erDiagram
 
 ## HTTP 链路
 
+代理配置、师生登录、弱网与成绩发布的验收见 [网络与登录验收](network.md)。
+
 | 入口 | 行为 |
 | --- | --- |
-| POST /login、POST /logout | 账号认证与会话生成、撤销 |
+| POST /login、POST /teacher/login、POST /logout | 校验学生或教师角色，创建或撤销会话 |
 | GET /register、POST /register/code、POST /register | 展示注册、发送邮箱验证码、验证后创建学生账号 |
 | GET /student/exams | 筛选、分页或请求 HTML 列表片段 |
 | GET /student/registrations/{id}/ticket | 仅本人、已确认且有已付款订单的报名可展示凭证 |
 | GET /student/external/{exam}/{action} | 通过固定考试编号和动作查找 HTTPS 目的地，显示确认页 |
-| GET /teacher/grade-review、POST /teacher/publish | 核对本场次成绩、验证已核对版本后发布并写入活动记录 |
+| GET /teacher/grade-review、POST /teacher/publish | 核对本场次成绩，验证教师密码、会话及版本后发布并写入活动记录 |
 | POST /account/password、POST /account/sessions | 验证当前密码后改密，或保留当前会话并退出其余会话 |
 | POST /student/exams/{exam}/register | 在事务内校验报名资格、时间与余位，完成报名和占位 |
 | POST /student/pay/{id}/open | 使用本地订单金额生成支付订单。微信模式返回自有页面展示的二维码 |
@@ -60,7 +62,7 @@ erDiagram
 
 ## 网络与支付安全
 
-- 登录、报名、创建订单、成绩修改和发布为 POST。核验 Origin、同站请求头和随机 CSRF 令牌。学生只能读取本人的报名与订单，教师的数据库查询按所属场次或班级过滤。
+- 登录、报名、创建订单、成绩修改和发布为 POST。有浏览器来源头时核验同源，同时校验随机 CSRF 令牌。学生只能读取本人的报名与订单，教师的数据库查询按所属场次或班级过滤。
 - 登录使用加盐 PBKDF2-HMAC-SHA256，会话和找回令牌存哈希。真实支付站点使用 HTTPS、Secure/HttpOnly/SameSite Cookie、固定 Host、CSP、禁止被嵌入及登录与查单限流。
 - 订单金额按整数分从考试价格写入数据库。微信下单请求由官方 SDK 使用商户证书私钥签名。响应和通知使用配置的微信支付公钥验签，通知再用 APIv3 密钥解密。
 - 支付成功时核对商户、AppID、Native 类型、商户订单号、币种、应付金额和渠道交易号。订单和报名在一个事务内确认，重复通知只确认一次。用户支付按钮和页面轮询只读取后端已确认的结果。

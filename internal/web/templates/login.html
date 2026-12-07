@@ -1,6 +1,6 @@
 {{define "body"}}<section class="panel auth-layout">
  <aside class="auth-cover">
-  <div class="auth-cover-content"><span class="auth-cover-brand">校园考务</span><h1>考试报名<br>与成绩查询</h1><p>校园课程设计演示</p></div>
+  <div class="auth-cover-content"><h1>考试报名<br>与成绩查询</h1>{{if .Demo}}<p>校园课程设计演示</p>{{end}}</div>
  </aside>
  <div class="auth-pane">
   <header><h2>{{.Title}}</h2><p class="note">{{if eq .LoginRole "teacher"}}使用考务管理员开通的教师账号。{{else}}查看考位、报名记录和个人成绩。{{end}}</p></header>

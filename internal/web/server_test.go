@@ -338,6 +338,25 @@ func TestPrivateEnrollmentFlow(t *testing.T) {
 		t.Fatalf("重置链接可以重复使用: %d", r.status)
 	}
 	login(recovering, "candidate", resetPassword, "/student/exams")
+	teacherPages := req(client(), "/teacher/grades?exam=EX-2601", nil)
+	backURL, err := url.Parse(teacherPages.location)
+	if err != nil || backURL.Path != "/teacher/login" || backURL.Query().Get("next") != "/teacher/grades?exam=EX-2601" {
+		t.Fatalf("教师登录未保留原场次: %s (%v)", teacherPages.location, err)
+	}
+	switcher := client()
+	login(switcher, "student2", "Classroom-demo-2026!", "/student/exams")
+	oldCookies := switcher.Jar.Cookies(&url.URL{Scheme: "http", Host: server.Listener.Addr().String()})
+	loginForm := req(switcher, teacherPages.location, nil)
+	teacherSignIn := url.Values{"csrf": {csrf(loginForm)}, "username": {"admin"},
+		"password": {auth.DemoAdminPassword}, "next": {"/teacher/grades?exam=EX-2601"}}
+	if r = req(switcher, "/teacher/login", teacherSignIn); r.location != "/teacher/grades?exam=EX-2601" {
+		t.Fatalf("教师登录后未返回场次: %d %s", r.status, r.location)
+	}
+	restored := client()
+	restored.Jar.SetCookies(&url.URL{Scheme: "http", Host: server.Listener.Addr().String()}, oldCookies)
+	if r = req(restored, "/student/exams", nil); !strings.HasPrefix(r.location, "/login") {
+		t.Fatalf("账号切换后旧浏览器会话仍有效: %d", r.status)
+	}
 	logout := req(student, "/logout", url.Values{"csrf": {token}})
 	if logout.status != 303 || req(student, pay, nil).location != "/login?next="+url.QueryEscape(pay) {
 		t.Fatal("退出后会话仍可访问订单")

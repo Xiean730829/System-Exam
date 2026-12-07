@@ -87,6 +87,13 @@ func run(logger *slog.Logger) error {
 	if mode == "wechat" && parsed.Scheme != "https" {
 		return errors.New("真实支付模式要求 EXAM_ORIGIN 使用 HTTPS")
 	}
+	trustProxy := os.Getenv("EXAM_TRUST_PROXY") == "1"
+	if *demo && (parsed.Scheme != "http" || trustProxy) {
+		return errors.New("演示账号仅允许本机直连 HTTP")
+	}
+	if *create == "" && parsed.Scheme == "https" && !trustProxy {
+		return errors.New("HTTPS 服务需要同机反向代理并设置 EXAM_TRUST_PROXY=1")
+	}
 	if mode == "mock" && parsed.Scheme == "http" && parsed.Host != address {
 		return errors.New("模拟 HTTP 的站点 Origin 必须对应本地监听地址")
 	}
@@ -164,7 +171,7 @@ func run(logger *slog.Logger) error {
 			return err
 		}
 	}
-	handler, err := web.New(web.Config{Origin: origin, NotifyHost: notifyHost, Demo: *demo, TrustProxy: os.Getenv("EXAM_TRUST_PROXY") == "1", Store: db, Payments: p, Mail: mailer, Logger: logger})
+	handler, err := web.New(web.Config{Origin: origin, NotifyHost: notifyHost, Demo: *demo, TrustProxy: trustProxy, Store: db, Payments: p, Mail: mailer, Logger: logger})
 	if err != nil {
 		return err
 	}
