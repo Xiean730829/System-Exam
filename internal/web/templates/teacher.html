@@ -23,6 +23,8 @@
 <div class="metrics"><div class="panel"><span>已报名</span><strong>{{.Summary.Registered}} 人</strong></div><div class="panel"><span>已缴费</span><strong>{{.Summary.Confirmed}} 人</strong></div><div class="panel"><span>{{if .MockPayment}}模拟收款{{else}}已确认收款{{end}}</span><strong>¥{{money .Summary.PaidCents}}</strong></div></div>
 <section class="panel pad">
 {{if eq .View "teacher-grades"}}
+ {{if .Message}}<p class="success" role="status">{{.Message}}</p>{{end}}
+ {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
  <div class="panel-title"><h2>成绩名单</h2>
  <div class="actions">{{if .Exam.Published}}<span class="badge">已发布</span><a class="btn secondary" href="/teacher/grade-review?exam={{.ExamID}}">发布记录</a>
  {{else}}<a class="btn {{if not .CanPublish}}secondary{{end}}" href="/teacher/grade-review?exam={{.ExamID}}">核对与发布</a>{{end}}</div></div>
@@ -31,12 +33,13 @@
 <div class="table-scroll"><table><thead><tr><th>考生</th><th>学号</th><th>报名编号</th><th>{{if eq .View "teacher-grades"}}成绩{{else}}缴费状态{{end}}</th><th>{{if eq .View "teacher-grades"}}操作{{else}}订单金额{{end}}</th></tr></thead><tbody>
 {{range .Entries}}<tr><td>{{.Name}}</td><td>{{.StudentNo}}</td><td>{{.ID}}</td>
 {{if eq $.View "teacher-grades"}}<td>{{if .Score.Valid}}{{.Score.Int64}}{{else}}待录入{{end}}</td><td>
-{{if and (not $.Exam.Published) (le $.Exam.Ends $.Now)}}<form class="inline-form" method="post" action="/teacher/grades"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="exam" value="{{$.ExamID}}"><input type="hidden" name="registration" value="{{.ID}}"><input type="number" name="score" min="0" max="100" aria-label="{{.Name}}的成绩" {{if .Score.Valid}}value="{{.Score.Int64}}"{{end}} required><button class="btn secondary">保存</button></form>{{else}}—{{end}}</td>
+{{if and (not $.Exam.Published) (le $.Exam.Ends $.Now)}}<form class="inline-form" method="post" action="/teacher/grades"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="exam" value="{{$.ExamID}}"><input type="hidden" name="registration" value="{{.ID}}"><input type="hidden" name="grade_revision" value="{{.GradeRevision}}"><input type="hidden" name="q" value="{{$.Search}}"><input type="hidden" name="page" value="{{$.Page}}"><input type="number" name="score" min="0" max="100" aria-label="{{.Name}}的成绩" {{if .Score.Valid}}value="{{.Score.Int64}}"{{end}} required><button class="btn secondary">保存</button></form>{{else}}—{{end}}</td>
 {{else}}<td>{{status .State}}</td><td>¥{{money .Fee}}</td>{{end}}</tr>
 {{else}}<tr><td colspan="5">没有符合条件的记录。</td></tr>{{end}}</tbody></table></div>{{template "pager" .}}</section>
 {{else}}<section class="panel pad"><p>先创建一场考试。</p></section>{{end}}
 
 {{else if eq .View "teacher-classes"}}
+{{if .Message}}<p class="success secondary-actions" role="status">{{.Message}}</p>{{end}}
 <div class="class-actions">
  <details class="panel disclosure"><summary class="btn">新增班级</summary><form method="post" action="/teacher/classes" class="form-stack"><input type="hidden" name="csrf" value="{{.CSRF}}"><label>班级名称<input name="name" maxlength="30" required></label><button class="btn">创建班级</button></form></details>
  {{if .ClassID}}<details class="panel disclosure"><summary class="btn secondary">编辑班级</summary><form method="post" action="/teacher/classes" class="form-stack"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="class" value="{{.ClassID}}"><label>班级名称<input name="name" value="{{.ClassName}}" maxlength="30" required></label><button class="btn">保存班级</button></form></details>

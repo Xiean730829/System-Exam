@@ -147,6 +147,26 @@ func (s *Store) Confirm(ctx context.Context, r Receipt) error {
 		return err
 	})
 }
+
+var ErrPaymentStarted = errors.New("订单已开始处理付款")
+
+func (s *Store) ReleaseSeat(ctx context.Context, student int64, id string) error {
+	return s.Transaction(ctx, func(tx *sql.Tx) error {
+		var state string
+		var started bool
+		err := tx.QueryRowContext(ctx, `SELECT o.state,o.gateway_started FROM orders o
+			JOIN registrations r ON r.id=o.registration_id WHERE o.id=? AND r.student_id=?`,
+			id, student).Scan(&state, &started)
+		if err != nil || state == "closed" {
+			return err
+		}
+		if state != "pending" || started {
+			return ErrPaymentStarted
+		}
+		return closePendingOrder(ctx, tx, id)
+	})
+}
+
 func (s *Store) Close(ctx context.Context, id string) error {
 	return s.Transaction(ctx, func(tx *sql.Tx) error {
 		return closePendingOrder(ctx, tx, id)

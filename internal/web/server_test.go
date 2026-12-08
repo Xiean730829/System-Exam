@@ -125,6 +125,15 @@ func TestPrivateEnrollmentFlow(t *testing.T) {
 	if listing.status != 200 || strings.Contains(listing.body, "<html") || !strings.Contains(listing.body, "济南市") {
 		t.Fatalf("分页片段错误: %+v", listing)
 	}
+	back := "/student/exams?region=" + url.QueryEscape("济南市") + "&size=3"
+	if r := req(student, "/student/exams/EX-2602?back="+url.QueryEscape(back), nil); r.status != 200 ||
+		!strings.Contains(r.body, "返回筛选结果") || !strings.Contains(r.body, "size=3") {
+		t.Fatalf("场次详情丢失筛选上下文: %d", r.status)
+	}
+	if r := req(student, "/student/exams/EX-2602?back="+url.QueryEscape("https://outside.example/"), nil); r.status != 200 ||
+		strings.Contains(r.body, "outside.example") || strings.Contains(r.body, "返回筛选结果") {
+		t.Fatalf("外部地址被用于返回按钮: %d", r.status)
+	}
 	detail := req(student, "/student/exams/EX-2601", nil)
 	r := req(student, "/student/exams/EX-2601/register", url.Values{"csrf": {csrf(detail)}})
 	if r.status != 303 || !strings.Contains(detail.body, "theme-english") || !strings.HasPrefix(r.location, "/student/pay/EXAM") {
@@ -206,7 +215,7 @@ func TestPrivateEnrollmentFlow(t *testing.T) {
 		t.Fatalf("未录入成绩时核对页有误: %d", review.status)
 	}
 	teacherToken := csrf(req(teacher, "/teacher/grades?exam=EX-2601", nil))
-	grade := url.Values{"csrf": {teacherToken}, "exam": {"EX-2601"}, "registration": {match[1]}, "score": {"88"}}
+	grade := url.Values{"csrf": {teacherToken}, "exam": {"EX-2601"}, "registration": {match[1]}, "score": {"88"}, "grade_revision": {"0"}}
 	if r = req(teacher, "/teacher/grades", grade); r.status != 303 {
 		t.Fatalf("保存成绩草稿失败: %d", r.status)
 	}
@@ -226,7 +235,16 @@ func TestPrivateEnrollmentFlow(t *testing.T) {
 	}
 	stale := publishForm(req(teacher, reviewPath, nil))
 	grade.Set("score", "93")
-	if r = req(teacher, "/teacher/grades", grade); r.status != 303 {
+	if r = req(teacher, "/teacher/grades", grade); r.status != 303 || !strings.Contains(r.location, "grade=changed") {
+		t.Fatalf("旧草稿没有提示冲突: %d %s", r.status, r.location)
+	}
+	latest := req(teacher, r.location, nil)
+	revision := regexp.MustCompile(`name="grade_revision" value="([1-9][0-9]*)"`).FindStringSubmatch(latest.body)
+	if len(revision) != 2 || !strings.Contains(latest.body, "该考生的成绩已在其他页面更新") {
+		t.Fatal("冲突后没有显示最新成绩和版本")
+	}
+	grade.Set("grade_revision", revision[1])
+	if r = req(teacher, "/teacher/grades", grade); r.status != 303 || !strings.Contains(r.location, "grade=saved") {
 		t.Fatalf("修改成绩草稿失败: %d", r.status)
 	}
 	if r = req(teacher, "/teacher/publish", stale); r.status != 303 || !strings.Contains(r.location, "refresh=1") {

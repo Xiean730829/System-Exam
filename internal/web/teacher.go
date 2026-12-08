@@ -119,6 +119,14 @@ func (s *Server) teacherEntries(w http.ResponseWriter, r *http.Request, u store.
 		s.view(w, r, "teacher", d, 0)
 		return
 	}
+	if grades {
+		switch q.Get("grade") {
+		case "saved":
+			d.Message = "成绩草稿已保存。"
+		case "changed":
+			d.Error = "该考生的成绩已在其他页面更新。请核对当前成绩后再修改。"
+		}
+	}
 	const size = 8
 	d.Page = number(q.Get("page"), 1, 10000, 1)
 	d.Size = size
@@ -193,20 +201,31 @@ func (s *Server) teacherEntries(w http.ResponseWriter, r *http.Request, u store.
 func (s *Server) saveGrade(w http.ResponseWriter, r *http.Request, u store.User) {
 	exam := r.PostForm.Get("exam")
 	score := number(r.PostForm.Get("score"), 0, 100, -1)
-	if score < 0 {
-		s.fail(w, r, u, 400, "成绩必须在 0–100 分之间。")
+	revision, revErr := strconv.ParseInt(r.PostForm.Get("grade_revision"), 10, 64)
+	if score < 0 || revErr != nil || revision < 0 {
+		s.fail(w, r, u, 400, "请刷新成绩名单再录入，成绩必须在 0–100 分之间。")
 		return
 	}
-	err := s.config.Store.SaveGrade(r.Context(), u.ID, exam, r.PostForm.Get("registration"), score, time.Now())
+	err := s.config.Store.SaveGrade(r.Context(), u.ID, exam, r.PostForm.Get("registration"), score, revision, time.Now())
 	if errors.Is(err, sql.ErrNoRows) {
 		s.fail(w, r, u, 409, "成绩尚未开放录入、已发布或记录不在当前账号范围。")
 		return
 	}
-	if err != nil {
+	outcome := "saved"
+	if errors.Is(err, store.ErrGradeChanged) {
+		outcome = "changed"
+	} else if err != nil {
 		s.dbError(w, r, u, err)
 		return
 	}
-	http.Redirect(w, r, "/teacher/grades?exam="+url.QueryEscape(exam), 303)
+	query := url.Values{"exam": {exam}, "grade": {outcome}}
+	if search := trim(r.PostForm.Get("q"), 100); search != "" {
+		query.Set("q", search)
+	}
+	if page := number(r.PostForm.Get("page"), 2, 10000, 0); page != 0 {
+		query.Set("page", strconv.Itoa(page))
+	}
+	http.Redirect(w, r, "/teacher/grades?"+query.Encode(), http.StatusSeeOther)
 }
 func (s *Server) classScope(w http.ResponseWriter, r *http.Request, u store.User, view, title string) (Data, bool) {
 	d, ok := s.teacherScope(w, r, u, view, title)
@@ -238,6 +257,10 @@ func (s *Server) classes(w http.ResponseWriter, r *http.Request, u store.User) {
 	d, ok := s.classScope(w, r, u, "teacher-classes", "班级管理")
 	if !ok {
 		return
+	}
+	q := r.URL.Query()
+	if added, existing := number(q.Get("added"), 0, 200, 0), number(q.Get("existing"), 0, 200, 0); added+existing > 0 && added+existing <= 200 {
+		d.Message = fmt.Sprintf("名单已处理：新增 %d 人，已有相同记录 %d 条。", added, existing)
 	}
 	if d.ExamID != "" && d.ClassID != "" {
 		id, _ := strconv.ParseInt(d.ClassID, 10, 64)
@@ -273,7 +296,15 @@ func (s *Server) saveClass(w http.ResponseWriter, r *http.Request, u store.User)
 		s.fail(w, r, u, 400, "请填写班级名称。")
 		return
 	}
-	id := int64(number(r.PostForm.Get("class"), 1, 1_000_000_000, 0))
+	var id int64
+	if raw := r.PostForm.Get("class"); raw != "" {
+		var err error
+		id, err = strconv.ParseInt(raw, 10, 64)
+		if err != nil || id <= 0 {
+			s.fail(w, r, u, http.StatusBadRequest, "请选择有效的班级。")
+			return
+		}
+	}
 	if err := s.config.Store.SaveClass(r.Context(), u.ID, id, name); err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint") {
 			s.fail(w, r, u, 409, "班级名称已存在。")
@@ -287,27 +318,36 @@ func (s *Server) saveClass(w http.ResponseWriter, r *http.Request, u store.User)
 func (s *Server) saveMembers(w http.ResponseWriter, r *http.Request, u store.User) {
 	class := int64(number(r.PostForm.Get("class"), 1, 1_000_000_000, 0))
 	var members []store.Member
-	for _, line := range strings.Split(r.PostForm.Get("roster"), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
+	separators := strings.NewReplacer("，", ",", "\t", ",")
+	text := strings.TrimPrefix(r.PostForm.Get("roster"), "\ufeff")
+	for index, line := range strings.Split(text, "\n") {
+		if line = strings.TrimSpace(line); line == "" {
 			continue
 		}
-		fields := strings.FieldsFunc(line, func(r rune) bool { return r == ',' || r == '，' || r == '\t' })
-		if len(fields) != 2 || !studentNumber.MatchString(strings.TrimSpace(fields[0])) || strings.TrimSpace(fields[1]) == "" || utf8.RuneCountInString(fields[1]) > 30 {
-			s.fail(w, r, u, 400, "每行填写一个「学号,姓名」。")
+		number, name, found := strings.Cut(separators.Replace(line), ",")
+		number, name = strings.TrimSpace(number), strings.TrimSpace(name)
+		if !found || strings.Contains(name, ",") || !studentNumber.MatchString(number) || name == "" || utf8.RuneCountInString(name) > 30 {
+			s.fail(w, r, u, 400, fmt.Sprintf("第 %d 行格式有误，请填写「学号,姓名」。", index+1))
 			return
 		}
-		members = append(members, store.Member{Number: strings.TrimSpace(fields[0]), Name: strings.TrimSpace(fields[1])})
+		members = append(members, store.Member{Number: number, Name: name})
 	}
 	if class == 0 || len(members) == 0 || len(members) > 200 {
 		s.fail(w, r, u, 400, "请选择班级，每次录入 1–200 人。")
 		return
 	}
-	if err := s.config.Store.AddMembers(r.Context(), u.ID, class, members); err != nil {
+	result, err := s.config.Store.AddMembers(r.Context(), u.ID, class, members)
+	var conflict *store.RosterConflict
+	if errors.As(err, &conflict) {
+		s.fail(w, r, u, http.StatusConflict, conflict.Error()+"。请核对姓名和班级，本次名单未保存。")
+		return
+	}
+	if err != nil {
 		s.dbError(w, r, u, err)
 		return
 	}
-	http.Redirect(w, r, "/teacher/classes?class="+strconv.FormatInt(class, 10), 303)
+	query := url.Values{"class": {strconv.FormatInt(class, 10)}, "added": {strconv.Itoa(result.Added)}, "existing": {strconv.Itoa(result.Existing)}}
+	http.Redirect(w, r, "/teacher/classes?"+query.Encode(), http.StatusSeeOther)
 }
 func (s *Server) statistics(w http.ResponseWriter, r *http.Request, u store.User) {
 	d, ok := s.classScope(w, r, u, "teacher-statistics", "统计导出")

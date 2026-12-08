@@ -110,6 +110,11 @@ func (w *WeChat) Close(ctx context.Context, id string) error {
 }
 
 func (w *WeChat) Verify(ctx context.Context, r *http.Request) (store.Receipt, error) {
+	for _, name := range []string{"Wechatpay-Timestamp", "Wechatpay-Nonce", "Wechatpay-Serial", "Wechatpay-Signature"} {
+		if values := r.Header.Values(name); len(values) != 1 || values[0] == "" {
+			return store.Receipt{}, ErrNotification
+		}
+	}
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		return store.Receipt{}, ErrNotification

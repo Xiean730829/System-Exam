@@ -4,6 +4,7 @@ const form = document.querySelector("#exam-filters");
 if (form) {
   const size = document.querySelector("#exam-size");
   const result = document.querySelector("#exam-results");
+  const announcement = document.querySelector("#exam-announcement");
   const feedback = document.querySelector("#exam-feedback");
   const retryButton = feedback.querySelector("button");
   let inFlight;
@@ -75,6 +76,7 @@ if (form) {
         else history.pushState(null, "", shownURL);
       }
       if (focus) result.querySelector("h2").focus({preventScroll: true});
+      if (!replace) announcement.textContent = result.querySelector(".pagination .note").textContent;
       retry = undefined;
     } catch (error) {
       if (inFlight !== controller || (error.name === "AbortError" && !timedOut)) return;

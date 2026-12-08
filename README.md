@@ -38,7 +38,7 @@ $env:WECHAT_PAY_PUBLIC_KEY_FILE = "C:\private\pub_key.pem"
 $env:WECHAT_API_V3_KEY = Read-Host "输入 APIv3 密钥" -MaskInput
 ~~~
 
-应用固定监听回环地址，默认 127.0.0.1:8080。使用同机 HTTPS 反向代理保留原始 Host，覆盖协议和客户端地址请求头。配置方法见 [网络与登录验收](docs/network.md)。微信需要能访问通知域名的 HTTPS 回调路径。单独使用通知域名时，公网代理只需转发精确的 POST /payments/wechat/notify。其余路径由私人站点访问规则保护。回调不依赖浏览器会话，收到报文后会验证微信签名。反向代理避免记录 /reset 的查询参数和回调原文。
+应用固定监听回环地址，默认 127.0.0.1:8080。使用同机 HTTPS 反向代理保留原始 Host，覆盖协议和客户端地址请求头。配置方法见 [网络与登录验收](docs/network.md) · [报名、名单和成绩复核](docs/workflow.md)。微信需要能访问通知域名的 HTTPS 回调路径。单独使用通知域名时，公网代理只需转发精确的 POST /payments/wechat/notify。其余路径由私人站点访问规则保护。回调不依赖浏览器会话，收到报文后会验证微信签名。反向代理避免记录 /reset 的查询参数和回调原文。
 
 微信模式默认单笔上限 100 分。创建一个 0.01 元测试场次后，从学生账号生成付款二维码，核对收款方和金额，再用微信确认付款。成功后在学生订单和教师统计里核对同一笔交易。微信真实支付涉及商户权限、真实密钥和可访问的通知地址。[Native 下单与查单](https://pay.wechatpay.cn/doc/v3/merchant/4012791891) · [支付成功通知](https://pay.wechatpay.cn/doc/v3/merchant/4012791882)
 
