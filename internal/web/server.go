@@ -47,6 +47,7 @@ type Server struct {
 	publishKey string
 	authWork   chan struct{}
 	bookings   chan struct{}
+	callbacks  chan struct{}
 }
 type Data struct {
 	Title, View, CSRF, Message, Error, Region, Venue, Month, Search, ExamID, ClassID, ClassName, State string
@@ -96,7 +97,7 @@ func New(c Config) (http.Handler, error) {
 	if c.Demo && (parsed.Scheme != "http" || c.TrustProxy) {
 		return nil, errors.New("演示账号仅允许本机直连 HTTP")
 	}
-	s := &Server{config: c, cookies: auth.Cookies{Secure: parsed.Scheme == "https", Origin: c.Origin}, host: parsed.Host, template: map[string]*template.Template{}, publishKey: auth.Token(), authWork: make(chan struct{}, 6), bookings: make(chan struct{}, 24)}
+	s := &Server{config: c, cookies: auth.Cookies{Secure: parsed.Scheme == "https", Origin: c.Origin}, host: parsed.Host, template: map[string]*template.Template{}, publishKey: auth.Token(), authWork: make(chan struct{}, 6), bookings: make(chan struct{}, 24), callbacks: make(chan struct{}, 12)}
 	s.dummyHash, err = auth.HashPassword(auth.Token())
 	if err != nil {
 		return nil, err

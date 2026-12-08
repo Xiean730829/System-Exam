@@ -253,26 +253,6 @@ func (s *Server) mockPay(w http.ResponseWriter, r *http.Request, u store.User) {
 	}
 	http.Redirect(w, r, "/student/pay/"+o.ID, 303)
 }
-func (s *Server) notify(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 128<<10)
-	receipt, err := s.config.Payments.Gateway.Verify(r.Context(), r)
-	if err != nil {
-		http.Error(w, "invalid notification", 400)
-		return
-	}
-	if err = s.config.Store.Confirm(r.Context(), receipt); err != nil {
-		if errors.Is(err, store.ErrPaymentMismatch) || errors.Is(err, sql.ErrNoRows) {
-			s.config.Logger.Warn("回调订单不匹配", "order", receipt.OrderID)
-			http.Error(w, "order mismatch", 400)
-			return
-		}
-		s.config.Logger.Error("保存支付回调失败", "order", receipt.OrderID)
-		http.Error(w, "retry", 500)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
 func (s *Server) admissionTicket(w http.ResponseWriter, r *http.Request, u store.User) {
 	ticket, err := s.config.Store.AdmissionTicket(r.Context(), u.ID, r.PathValue("id"))
 	if errors.Is(err, sql.ErrNoRows) {
