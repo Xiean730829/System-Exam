@@ -49,8 +49,17 @@ func (s *Server) exams(w http.ResponseWriter, r *http.Request, u store.User) {
 		return
 	}
 	regions, venues := locationOptions(options, f.Region)
-	s.view(w, r, "exams", Data{Title: "考试报名", View: "exams", User: u, Exams: out, Progress: progress, Search: f.Search, Region: f.Region, Venue: f.Venue, Month: month, Regions: regions, Venues: venues, Open: f.Open, Page: page, Pages: pages, Count: count, Size: size, Previous: prev, Next: next, Now: now.Unix()}, 0)
+	s.view(w, r, "exams", Data{Title: "考试报名", View: "exams", User: u, Exams: out, Progress: progress, Search: f.Search, Region: f.Region, Venue: f.Venue, Month: month, Regions: regions, Venues: venues, ReturnTo: examListReturn(r.URL.RequestURI()), Open: f.Open, Page: page, Pages: pages, Count: count, Size: size, Previous: prev, Next: next, Now: now.Unix()}, 0)
 }
+func examListReturn(raw string) string {
+	back := loginReturn("student", raw)
+	path, _, _ := strings.Cut(back, "?")
+	if path != "/student/exams" || back == path {
+		return ""
+	}
+	return back
+}
+
 func locationOptions(options map[string][]string, region string) ([]string, []string) {
 	var regions, venues []string
 	for city, points := range options {
@@ -79,7 +88,7 @@ func (s *Server) exam(w http.ResponseWriter, r *http.Request, u store.User) {
 		s.dbError(w, r, u, err)
 		return
 	}
-	s.view(w, r, "exam", Data{Title: "场次详情", View: "exams", User: u, Exam: exam, Progress: progress, CanEnroll: eligible}, 0)
+	s.view(w, r, "exam", Data{Title: "场次详情", View: "exams", User: u, Exam: exam, Progress: progress, CanEnroll: eligible, ReturnTo: examListReturn(r.URL.Query().Get("back"))}, 0)
 }
 func (s *Server) enroll(w http.ResponseWriter, r *http.Request, u store.User) {
 	if !s.takeSlot(w, r, u, s.bookings, "报名请求较多，请返回场次后重试。") {

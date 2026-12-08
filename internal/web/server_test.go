@@ -125,6 +125,15 @@ func TestPrivateEnrollmentFlow(t *testing.T) {
 	if listing.status != 200 || strings.Contains(listing.body, "<html") || !strings.Contains(listing.body, "济南市") {
 		t.Fatalf("分页片段错误: %+v", listing)
 	}
+	back := "/student/exams?region=" + url.QueryEscape("济南市") + "&size=3"
+	if r := req(student, "/student/exams/EX-2602?back="+url.QueryEscape(back), nil); r.status != 200 ||
+		!strings.Contains(r.body, "返回筛选结果") || !strings.Contains(r.body, "size=3") {
+		t.Fatalf("场次详情丢失筛选上下文: %d", r.status)
+	}
+	if r := req(student, "/student/exams/EX-2602?back="+url.QueryEscape("https://outside.example/"), nil); r.status != 200 ||
+		strings.Contains(r.body, "outside.example") || strings.Contains(r.body, "返回筛选结果") {
+		t.Fatalf("外部地址被用于返回按钮: %d", r.status)
+	}
 	detail := req(student, "/student/exams/EX-2601", nil)
 	r := req(student, "/student/exams/EX-2601/register", url.Values{"csrf": {csrf(detail)}})
 	if r.status != 303 || !strings.Contains(detail.body, "theme-english") || !strings.HasPrefix(r.location, "/student/pay/EXAM") {

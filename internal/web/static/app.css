@@ -302,3 +302,5 @@ tbody tr:last-child td { border-bottom: 0; }
 
 .release-seat summary { width: fit-content; cursor: pointer; color: var(--blue-dark); font-size: 14px; font-weight: 650; }
 .release-seat p { margin-block: 6px 8px; }
+
+.screen-reader { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
