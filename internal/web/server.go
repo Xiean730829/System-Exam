@@ -186,6 +186,7 @@ func New(c Config) (http.Handler, error) {
 	mux.HandleFunc("GET /student/pay/{id}/qr", s.protect("student", s.qr))
 	mux.HandleFunc("GET /student/pay/{id}/status", s.protect("student", s.payStatus))
 	mux.HandleFunc("POST /student/pay/{id}/open", s.protect("student", s.openPay))
+	mux.HandleFunc("POST /student/pay/{id}/release", s.protect("student", s.releaseSeat))
 	mux.HandleFunc("POST /student/pay/{id}/sync", s.protect("student", s.syncPay))
 	if c.Payments.Mode == "mock" {
 		mux.HandleFunc("POST /student/pay/{id}/mock", s.protect("student", s.mockPay))

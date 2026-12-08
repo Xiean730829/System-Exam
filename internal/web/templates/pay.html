@@ -7,7 +7,7 @@
  {{if .Message}}<p role="status">{{.Message}}</p>{{end}}
  <dl><dt>订单编号</dt><dd>{{.Order.ID}}</dd><dt>报名编号</dt><dd>{{.Order.Registration}}</dd><dt>订单金额</dt><dd>¥{{money .Order.Fee}}</dd><dt>支付截止</dt><dd>{{dateTime .Order.Expires}}</dd></dl>
  {{if eq .Order.State "paid"}}<p class="success" role="status">订单已确认，报名成功。</p>
- {{else if eq .Order.State "closed"}}<p class="note">订单已关闭，可以返回考试列表重新报名。</p>
+ {{else if eq .Order.State "closed"}}<p class="note">订单已关闭，原考位已释放。场次仍开放且有余位时，可以重新报名。</p>
  {{else if le .Order.Expires .Now}}<p class="note">支付时间已结束，正在核对订单状态。若已扣款，请保留上方订单编号。</p>
  {{else if eq .Order.Provider "mock"}}
   <h2>模拟缴费</h2><p class="note">课程演示订单，金额仅用于演示。</p>
@@ -20,5 +20,10 @@
  {{end}}
  <div class="actions secondary-actions">{{if eq .Order.State "paid"}}<a class="btn" href="/student/registrations/{{.Order.Registration}}/ticket">查看准考凭证</a>{{end}}<a class="btn secondary" href="/student/registrations">返回我的报名</a>
  {{if and (eq .Order.Provider "wechat") (eq .Order.State "pending") .Order.Started}}<form data-submit-once method="post" action="/student/pay/{{.Order.ID}}/sync"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn secondary">查支付结果</button></form>{{end}}</div>
+ {{if and (eq .Order.State "pending") (not .Order.Started) (gt .Order.Expires .Now)}}<details class="release-seat secondary-actions">
+  <summary>撤销报名</summary><p class="note">确认后会关闭此订单并释放考位。需要参加时，可以按剩余考位重新报名。</p>
+  <form data-submit-once method="post" action="/student/pay/{{.Order.ID}}/release"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit" class="btn secondary">确认释放考位</button></form>
+ </details>{{end}}
+ {{if eq .Order.State "closed"}}<p class="secondary-actions"><a class="text-button" href="/student/exams/{{.Order.ExamID}}">重新查看场次</a></p>{{end}}
  {{if and (eq .Order.Provider "wechat") (eq .Order.State "pending") .Order.Started}}<p class="note payment-network" role="status" data-payment-network hidden>网络暂时中断，系统会继续核对这一笔订单。若已扣款，请保留订单编号。</p>{{end}}
 </div></section>{{end}}

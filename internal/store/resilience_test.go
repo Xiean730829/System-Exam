@@ -245,3 +245,52 @@ func TestRosterImportRetryAndConflictRollback(t *testing.T) {
 		t.Fatalf("failed batch left new members = %+v, %v", result, err)
 	}
 }
+
+func TestReleaseSeatAndStartingPaymentAreExclusive(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, filepath.Join(t.TempDir(), "release.db"), "mock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.DB.Close()
+	now := time.Now()
+	if err = s.SeedDemo(ctx, "student-hash", "teacher-hash", now); err != nil {
+		t.Fatal(err)
+	}
+	student, err := s.UserByUsername(ctx, "student")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, exam := range []string{"EX-2601", "EX-2602", "EX-2603"} {
+		order, err := s.Enroll(ctx, student.ID, exam, "mock", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = s.ReleaseSeat(ctx, student.ID+1, order.ID); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("released another student's seat: %v", err)
+		}
+		release, payment := make(chan error, 1), make(chan error, 1)
+		go func() { release <- s.ReleaseSeat(ctx, student.ID, order.ID) }()
+		go func() { payment <- s.MarkStarted(ctx, order.ID, student.ID, now) }()
+		released, started := <-release, <-payment
+		switch {
+		case released == nil && errors.Is(started, sql.ErrNoRows):
+			replacement, err := s.Enroll(ctx, student.ID, exam, "mock", now)
+			if err != nil || replacement.ID == order.ID || replacement.Registration != order.Registration {
+				t.Fatalf("replacement = %+v, %v", replacement, err)
+			}
+			if err = s.ReleaseSeat(ctx, student.ID, order.ID); err != nil {
+				t.Fatalf("repeat release = %v", err)
+			}
+			if current, err := s.Order(ctx, student.ID, replacement.ID); err != nil || current.State != "pending" {
+				t.Fatalf("repeat release touched replacement = %+v, %v", current, err)
+			}
+		case started == nil && errors.Is(released, ErrPaymentStarted):
+			if current, err := s.Order(ctx, student.ID, order.ID); err != nil || current.State != "pending" || !current.Started {
+				t.Fatalf("started order = %+v, %v", current, err)
+			}
+		default:
+			t.Fatalf("release = %v, payment start = %v", released, started)
+		}
+	}
+}

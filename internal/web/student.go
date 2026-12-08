@@ -185,6 +185,23 @@ func (s *Server) openPay(w http.ResponseWriter, r *http.Request, u store.User) {
 	}
 	http.Redirect(w, r, "/student/pay/"+o.ID, 303)
 }
+func (s *Server) releaseSeat(w http.ResponseWriter, r *http.Request, u store.User) {
+	id := r.PathValue("id")
+	err := s.config.Store.ReleaseSeat(r.Context(), u.ID, id)
+	switch {
+	case errors.Is(err, store.ErrPaymentStarted):
+		o, ok := s.paymentOrder(w, r, u)
+		if ok {
+			s.view(w, r, "pay", Data{Title: "报名缴费", View: "mine", User: u, Order: o,
+				Error: "这笔订单已进入付款流程，请先核对付款结果。"}, http.StatusConflict)
+		}
+	case err != nil:
+		s.dbError(w, r, u, err)
+	default:
+		http.Redirect(w, r, "/student/pay/"+id, http.StatusSeeOther)
+	}
+}
+
 func (s *Server) syncPay(w http.ResponseWriter, r *http.Request, u store.User) {
 	o, ok := s.paymentOrder(w, r, u)
 	if !ok {
