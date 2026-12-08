@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS grade_activity (
        (action='grades_published' AND registration_id IS NULL))
 );
 CREATE INDEX IF NOT EXISTS grade_activity_exam ON grade_activity(exam_id,id DESC);
+CREATE INDEX IF NOT EXISTS grade_activity_registration ON grade_activity(registration_id,id DESC);
 CREATE TABLE IF NOT EXISTS classes (
  id INTEGER PRIMARY KEY, teacher_id INTEGER NOT NULL REFERENCES users(id), name TEXT NOT NULL,
  UNIQUE(teacher_id,name)

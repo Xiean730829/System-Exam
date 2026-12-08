@@ -109,11 +109,17 @@ func TestSeatOrderAndGradeTransactions(t *testing.T) {
 	if err = db.Publish(ctx, 3, session, e.ID, 0, later); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("未录入即发布: %v", err)
 	}
-	if err = db.SaveGrade(ctx, 4, e.ID, order.Registration, 90, later); !errors.Is(err, sql.ErrNoRows) {
+	if err = db.SaveGrade(ctx, 4, e.ID, order.Registration, 90, 0, later); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("其他教师修改成绩: %v", err)
 	}
-	if err = db.SaveGrade(ctx, 3, e.ID, order.Registration, 92, later); err != nil {
+	if err = db.SaveGrade(ctx, 3, e.ID, order.Registration, 92, 0, later); err != nil {
 		t.Fatal(err)
+	}
+	if err = db.SaveGrade(ctx, 3, e.ID, order.Registration, 89, 0, later); !errors.Is(err, ErrGradeChanged) {
+		t.Fatalf("旧版本覆盖了成绩: %v", err)
+	}
+	if err = db.SaveGrade(ctx, 3, e.ID, order.Registration, 92, 0, later); err != nil {
+		t.Fatalf("相同成绩重试失败: %v", err)
 	}
 	score, err := db.Score(ctx, order.StudentID, e.ID, order.Registration)
 	if err != nil || score.Score.Valid {

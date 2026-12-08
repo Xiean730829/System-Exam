@@ -19,6 +19,7 @@ type Entry struct {
 	ID, StudentNo, Name, State string
 	Fee                        int
 	Score                      sql.NullInt64
+	GradeRevision              int64
 }
 type EntryFilter struct {
 	Search, State string
@@ -40,7 +41,7 @@ func (s *Store) Entries(ctx context.Context, teacher int64, exam string, f Entry
 	if err := s.QueryRowContext(ctx, "SELECT count(*)"+from, args...).Scan(&count); err != nil {
 		return nil, 0, err
 	}
-	rows, err := s.QueryContext(ctx, "SELECT r.id,u.student_no,u.name,r.state,e.fee_cents,g.score"+from+" ORDER BY r.created_at,r.id LIMIT ? OFFSET ?", append(args, f.Limit, f.Offset)...)
+	rows, err := s.QueryContext(ctx, "SELECT r.id,u.student_no,u.name,r.state,e.fee_cents,g.score,"+gradeRevision+from+" ORDER BY r.created_at,r.id LIMIT ? OFFSET ?", append(args, f.Limit, f.Offset)...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -48,7 +49,7 @@ func (s *Store) Entries(ctx context.Context, teacher int64, exam string, f Entry
 	var out []Entry
 	for rows.Next() {
 		var e Entry
-		if err = rows.Scan(&e.ID, &e.StudentNo, &e.Name, &e.State, &e.Fee, &e.Score); err != nil {
+		if err = rows.Scan(&e.ID, &e.StudentNo, &e.Name, &e.State, &e.Fee, &e.Score, &e.GradeRevision); err != nil {
 			return nil, 0, err
 		}
 		out = append(out, e)

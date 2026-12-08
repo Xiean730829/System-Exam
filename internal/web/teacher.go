@@ -119,6 +119,14 @@ func (s *Server) teacherEntries(w http.ResponseWriter, r *http.Request, u store.
 		s.view(w, r, "teacher", d, 0)
 		return
 	}
+	if grades {
+		switch q.Get("grade") {
+		case "saved":
+			d.Message = "成绩草稿已保存。"
+		case "changed":
+			d.Error = "该考生的成绩已在其他页面更新。请核对当前成绩后再修改。"
+		}
+	}
 	const size = 8
 	d.Page = number(q.Get("page"), 1, 10000, 1)
 	d.Size = size
@@ -193,20 +201,31 @@ func (s *Server) teacherEntries(w http.ResponseWriter, r *http.Request, u store.
 func (s *Server) saveGrade(w http.ResponseWriter, r *http.Request, u store.User) {
 	exam := r.PostForm.Get("exam")
 	score := number(r.PostForm.Get("score"), 0, 100, -1)
-	if score < 0 {
-		s.fail(w, r, u, 400, "成绩必须在 0–100 分之间。")
+	revision, revErr := strconv.ParseInt(r.PostForm.Get("grade_revision"), 10, 64)
+	if score < 0 || revErr != nil || revision < 0 {
+		s.fail(w, r, u, 400, "请刷新成绩名单再录入，成绩必须在 0–100 分之间。")
 		return
 	}
-	err := s.config.Store.SaveGrade(r.Context(), u.ID, exam, r.PostForm.Get("registration"), score, time.Now())
+	err := s.config.Store.SaveGrade(r.Context(), u.ID, exam, r.PostForm.Get("registration"), score, revision, time.Now())
 	if errors.Is(err, sql.ErrNoRows) {
 		s.fail(w, r, u, 409, "成绩尚未开放录入、已发布或记录不在当前账号范围。")
 		return
 	}
-	if err != nil {
+	outcome := "saved"
+	if errors.Is(err, store.ErrGradeChanged) {
+		outcome = "changed"
+	} else if err != nil {
 		s.dbError(w, r, u, err)
 		return
 	}
-	http.Redirect(w, r, "/teacher/grades?exam="+url.QueryEscape(exam), 303)
+	query := url.Values{"exam": {exam}, "grade": {outcome}}
+	if search := trim(r.PostForm.Get("q"), 100); search != "" {
+		query.Set("q", search)
+	}
+	if page := number(r.PostForm.Get("page"), 2, 10000, 0); page != 0 {
+		query.Set("page", strconv.Itoa(page))
+	}
+	http.Redirect(w, r, "/teacher/grades?"+query.Encode(), http.StatusSeeOther)
 }
 func (s *Server) classScope(w http.ResponseWriter, r *http.Request, u store.User, view, title string) (Data, bool) {
 	d, ok := s.teacherScope(w, r, u, view, title)
