@@ -30,6 +30,9 @@ func TestSeatOrderAndGradeTransactions(t *testing.T) {
 	}
 	e := Exam{ID: "EX-1", Title: "计算机应用", Region: "潍坊市", Venue: "主校区", Room: "A101",
 		Opens: now.Add(-time.Hour).Unix(), Closes: now.Add(time.Hour).Unix(), Starts: now.Add(2 * time.Hour).Unix(), Ends: now.Add(3 * time.Hour).Unix(), Fee: 3000, Capacity: 1}
+	if err = db.SetCampusExamAuthority(ctx, "teacher", "TEST", true, now); err != nil {
+		t.Fatal(err)
+	}
 	if err = db.CreateExam(ctx, 3, e); err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +202,11 @@ func TestClassLimitedExam(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	exam, err := s.Exam(ctx, "EX-2702")
+	member, err := s.UserByUsername(ctx, "student")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exam, err := s.StudentExam(ctx, member.ID, "EX-2702")
 	if err != nil || exam.ClassID == 0 {
 		t.Fatalf("缺少班级专场: %+v %v", exam, err)
 	}
@@ -208,12 +215,8 @@ func TestClassLimitedExam(t *testing.T) {
 	if err = s.CreateExam(ctx, teacher.ID, foreign); !errors.Is(err, ErrExamScope) {
 		t.Fatalf("借用另一教师的班级未被拒绝: %v", err)
 	}
-	if _, err = s.Exam(ctx, foreign.ID); !errors.Is(err, sql.ErrNoRows) {
+	if err = s.QueryRowContext(ctx, "SELECT id FROM exams WHERE id=?", foreign.ID).Scan(new(string)); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("创建被拒绝的场次后仍留下记录: %v", err)
-	}
-	member, err := s.UserByUsername(ctx, "student")
-	if err != nil {
-		t.Fatal(err)
 	}
 	order, err := s.Enroll(ctx, member.ID, exam.ID, "mock", now)
 	if err != nil || order.ID == "" {

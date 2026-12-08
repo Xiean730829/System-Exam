@@ -1,16 +1,16 @@
 {{define "body"}}
 <header class="section-heading work-heading"><div><h1>{{.Title}}</h1>
-<p class="note">{{if eq .View "teacher-exams"}}查看负责的考试场次、开考时间和考位。{{else if eq .View "teacher-registrations"}}按场次核对报名与订单状态。{{else if eq .View "teacher-grades"}}录入已缴费考生的成绩，核对后统一发布。{{else if eq .View "teacher-classes"}}维护班级名单，按场次核对谁已报名。{{else}}以班级名单为基准，汇总报名及缴费。{{end}}</p></div>
+<p class="note">{{if eq .View "teacher-exams"}}查看负责的考试场次、开考时间和考位。{{else if eq .View "teacher-registrations"}}按场次核对报名与订单状态。{{else if eq .View "teacher-grades"}}录入已缴费考生的成绩，核对后统一发布。{{else if eq .View "teacher-classes"}}查看已分配班级的名单，按场次核对报名。{{else}}以班级名单为基准，汇总报名及缴费。{{end}}</p></div>
 {{if .Export}}<a class="btn secondary" href="{{.Export}}">导出 CSV</a>{{end}}</header>
 
 {{if eq .View "teacher-exams"}}
-<details class="panel disclosure"><summary class="btn">新建场次</summary>
+{{if or .CanCreateCampusExam .Classes}}<details class="panel disclosure"><summary class="btn">新建场次</summary>
 <form class="form-grid" method="post" action="/teacher/exams"><input type="hidden" name="csrf" value="{{.CSRF}}">
 <label>考试名称<input name="title" maxlength="36" required></label><label>报考地区<input name="region" maxlength="20" placeholder="如 潍坊市" required></label><label>考点<input name="venue" maxlength="30" required></label><label>考场<input name="room" maxlength="30" required></label>
 <label>报名开始<input type="datetime-local" name="opens" required></label><label>报名截止<input type="datetime-local" name="closes" required></label><label>考试开始<input type="datetime-local" name="starts" required></label><label>考试结束<input type="datetime-local" name="ends" required></label>
 <label>考位数<input type="number" name="capacity" min="1" max="500" value="20" required></label><label>报名费（元）<input type="number" name="fee" min="0.01" max="1000" step="0.01" required></label>
-<label>报名范围<select name="class"><option value="">全部学生</option>{{range .Classes}}<option value="{{.ID}}">仅 {{.Name}}</option>{{end}}</select></label>
-<div class="actions"><button class="btn">创建场次</button><span class="note">时间使用北京时间。</span></div></form></details>
+<label>报名范围<select name="class">{{if .CanCreateCampusExam}}<option value="">全部学生</option>{{end}}{{range .Classes}}<option value="{{.ID}}">仅 {{.Name}}</option>{{end}}</select></label>
+<div class="actions"><button class="btn">创建场次</button><span class="note">时间使用北京时间。</span></div></form></details>{{else}}<p class="panel pad note">请联系考务管理员分配班级或授权公开场次。</p>{{end}}
 <section class="panel pad"><div class="table-scroll"><table><thead><tr><th>考试</th><th>考试开始</th><th>地区与考点</th><th>报名状态</th><th>剩余考位</th><th>操作</th></tr></thead><tbody>
 {{range .Exams}}<tr><td class="exam-themed teacher-exam-cell theme-{{examTheme .Title}}">{{template "exam-emblem"}}<div class="exam-name">{{template "exam-icon"}}<div>{{.Title}}<small>{{.ID}}{{if .ClassName}} · 仅 {{.ClassName}}{{end}}</small></div></div></td><td>{{dateTime .Starts}}</td><td>{{.Region}} · {{.Venue}}</td><td><span class="badge">{{examStatus . $.Now}}</span></td><td>{{.Remaining}} / {{.Capacity}}</td><td><a class="btn secondary" href="/teacher/registrations?exam={{.ID}}">报名核验</a></td></tr>{{else}}<tr><td colspan="6">暂无场次</td></tr>{{end}}</tbody></table></div>{{template "pager" .}}</section>
 
@@ -40,19 +40,20 @@
 
 {{else if eq .View "teacher-classes"}}
 {{if .Message}}<p class="success secondary-actions" role="status">{{.Message}}</p>{{end}}
-<div class="class-actions">
+{{if .Demo}}<div class="class-actions">
  <details class="panel disclosure"><summary class="btn">新增班级</summary><form method="post" action="/teacher/classes" class="form-stack"><input type="hidden" name="csrf" value="{{.CSRF}}"><label>班级名称<input name="name" maxlength="30" required></label><button class="btn">创建班级</button></form></details>
  {{if .ClassID}}<details class="panel disclosure"><summary class="btn secondary">编辑班级</summary><form method="post" action="/teacher/classes" class="form-stack"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="class" value="{{.ClassID}}"><label>班级名称<input name="name" value="{{.ClassName}}" maxlength="30" required></label><button class="btn">保存班级</button></form></details>
  <details class="panel disclosure"><summary class="btn secondary">录入学生</summary><form method="post" action="/teacher/classes/members" class="form-stack"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="class" value="{{.ClassID}}"><label>{{.ClassName}}学生名单<textarea name="roster" rows="4" placeholder="每行填写学号,姓名" maxlength="8000" required></textarea></label><button class="btn">保存学生名单</button></form></details>{{end}}
 </div>
+{{else}}<p class="panel pad note">此处显示教务核验后分配给你的班级。名单或任课关系有变动时，请联系考务管理员。</p>{{end}}
 {{if .Classes}}<form class="panel filters" method="get">
  <label>班级<select name="class">{{range .Classes}}<option value="{{.ID}}" {{if eq (printf "%d" .ID) $.ClassID}}selected{{end}}>{{.Name}}</option>{{end}}</select></label>
- {{if .Exams}}{{template "teacher-exam-select" .}}<label>报名状态<select name="state"><option value="">全部状态</option><option value="missing" {{if eq .State "missing"}}selected{{end}}>未报名</option><option value="pending" {{if eq .State "pending"}}selected{{end}}>已报名待缴费</option><option value="confirmed" {{if eq .State "confirmed"}}selected{{end}}>已缴费</option></select></label>{{end}}<button class="btn">查看名单</button>
+ {{if .Exams}}<label>考试场次<select name="exam"><option value="roster" {{if not .ExamID}}selected{{end}}>仅查看名单</option>{{range .Exams}}<option value="{{.ID}}" {{if eq $.ExamID .ID}}selected{{end}}>{{.Title}} · {{date .Starts}} · {{.Region}}</option>{{end}}</select></label><label>报名状态<select name="state"><option value="">全部状态</option><option value="missing" {{if eq .State "missing"}}selected{{end}}>未报名</option><option value="pending" {{if eq .State "pending"}}selected{{end}}>已报名待缴费</option><option value="confirmed" {{if eq .State "confirmed"}}selected{{end}}>已缴费</option></select></label>{{end}}<button class="btn">查看名单</button>
 </form>{{end}}
 <section class="panel pad"><h2>学生名单</h2>
-{{if and .ClassID .ExamID}}<div class="table-scroll"><table><thead><tr><th>学号</th><th>姓名</th><th>报名状态</th><th>报名编号</th></tr></thead><tbody>
-{{range .Roster}}<tr><td>{{.Number}}</td><td>{{.Name}}</td><td><span class="badge">{{status .State}}</span></td><td>{{.Registration}}</td></tr>{{else}}<tr><td colspan="4">没有符合条件的学生。</td></tr>{{end}}</tbody></table></div>
-{{else}}<p class="note">创建班级和场次后可以核对学生报名。</p>{{end}}</section>
+{{if .ClassID}}<div class="table-scroll"><table><thead><tr><th>学号</th><th>姓名</th>{{if .ExamID}}<th>报名状态</th><th>报名编号</th>{{end}}</tr></thead><tbody>
+{{range .Roster}}<tr><td>{{.Number}}</td><td>{{.Name}}</td>{{if $.ExamID}}<td><span class="badge">{{status .State}}</span></td><td>{{.Registration}}</td>{{end}}</tr>{{else}}<tr><td colspan="{{if .ExamID}}4{{else}}2{{end}}">没有符合条件的学生。</td></tr>{{end}}</tbody></table></div>
+{{else}}<p class="note">暂无已授权的班级。</p>{{end}}</section>
 
 {{else}}
 {{if .Exams}}<form class="panel filters" method="get">{{template "teacher-exam-select" .}}<label>统计范围<select name="class"><option value="">全部班级</option>{{range .Classes}}<option value="{{.ID}}" {{if eq (printf "%d" .ID) $.ClassID}}selected{{end}}>{{.Name}}</option>{{end}}</select></label><button class="btn">查看统计</button></form>{{end}}
