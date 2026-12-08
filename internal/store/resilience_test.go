@@ -208,3 +208,40 @@ func TestReopenAfterInterruptedWrite(t *testing.T) {
 		t.Fatalf("wrong state after reopening: %d committed, %d unfinished, synchronous=%d", written, uncommitted, syncMode)
 	}
 }
+
+func TestRosterImportRetryAndConflictRollback(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, filepath.Join(t.TempDir(), "roster.db"), "mock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.DB.Close()
+	now := time.Now()
+	if err = s.SeedDemo(ctx, "student-hash", "teacher-hash", now); err != nil {
+		t.Fatal(err)
+	}
+	teacher, err := s.UserByUsername(ctx, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	classes, err := s.Classes(ctx, teacher.ID)
+	if err != nil || len(classes) != 1 {
+		t.Fatalf("class fixture = %v, %v", classes, err)
+	}
+	class := classes[0].ID
+	data := []Member{{"270001", "同学甲"}, {"270002", "同学乙"}}
+	if result, err := s.AddMembers(ctx, teacher.ID, class, data); err != nil || result.Added != 2 {
+		t.Fatalf("first import = %+v, %v", result, err)
+	}
+	if result, err := s.AddMembers(ctx, teacher.ID, class, data); err != nil || result.Existing != 2 || result.Added != 0 {
+		t.Fatalf("replayed import = %+v, %v", result, err)
+	}
+	_, err = s.AddMembers(ctx, teacher.ID, class, []Member{{"270003", "同学丙"}, {"270001", "异名记录"}})
+	var conflict *RosterConflict
+	if !errors.As(err, &conflict) || conflict.Number != "270001" {
+		t.Fatalf("import conflict = %v", err)
+	}
+	if result, err := s.AddMembers(ctx, teacher.ID, class, []Member{{"270003", "同学丙"}}); err != nil || result.Added != 1 {
+		t.Fatalf("failed batch left new members = %+v, %v", result, err)
+	}
+}

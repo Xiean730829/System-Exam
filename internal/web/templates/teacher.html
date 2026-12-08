@@ -39,6 +39,7 @@
 {{else}}<section class="panel pad"><p>先创建一场考试。</p></section>{{end}}
 
 {{else if eq .View "teacher-classes"}}
+{{if .Message}}<p class="success secondary-actions" role="status">{{.Message}}</p>{{end}}
 <div class="class-actions">
  <details class="panel disclosure"><summary class="btn">新增班级</summary><form method="post" action="/teacher/classes" class="form-stack"><input type="hidden" name="csrf" value="{{.CSRF}}"><label>班级名称<input name="name" maxlength="30" required></label><button class="btn">创建班级</button></form></details>
  {{if .ClassID}}<details class="panel disclosure"><summary class="btn secondary">编辑班级</summary><form method="post" action="/teacher/classes" class="form-stack"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="class" value="{{.ClassID}}"><label>班级名称<input name="name" value="{{.ClassName}}" maxlength="30" required></label><button class="btn">保存班级</button></form></details>

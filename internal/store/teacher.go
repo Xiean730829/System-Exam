@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 )
 
@@ -95,17 +96,33 @@ func (s *Store) SaveClass(ctx context.Context, teacher, id int64, name string) e
 	r, err := s.ExecContext(ctx, "UPDATE classes SET name=? WHERE id=? AND teacher_id=?", name, id, teacher)
 	return requireChange(r, err)
 }
-func (s *Store) AddMembers(ctx context.Context, teacher, class int64, members []Member) error {
-	return s.Transaction(ctx, func(tx *sql.Tx) error {
+
+type RosterImport struct{ Added, Existing int }
+
+type RosterConflict struct{ Number string }
+
+func (e *RosterConflict) Error() string {
+	return fmt.Sprintf("学号 %s 的名单记录有冲突", e.Number)
+}
+
+func (s *Store) AddMembers(ctx context.Context, teacher, class int64, members []Member) (RosterImport, error) {
+	var result RosterImport
+	err := s.Transaction(ctx, func(tx *sql.Tx) error {
 		var id int64
 		if err := tx.QueryRowContext(ctx, "SELECT id FROM classes WHERE id=? AND teacher_id=?", class, teacher).Scan(&id); err != nil {
 			return err
 		}
 		for _, m := range members {
-			var exists int
-			err := tx.QueryRowContext(ctx, "SELECT 1 FROM class_members m JOIN classes c ON c.id=m.class_id WHERE m.student_no=? AND c.teacher_id=?", m.Number, teacher).Scan(&exists)
+			var existingClass int64
+			var existingName string
+			err := tx.QueryRowContext(ctx, `SELECT m.class_id,m.name FROM class_members m JOIN classes c ON c.id=m.class_id
+				WHERE m.student_no=? AND c.teacher_id=?`, m.Number, teacher).Scan(&existingClass, &existingName)
 			if err == nil {
-				return ErrConflict
+				if existingClass != class || existingName != m.Name {
+					return &RosterConflict{Number: m.Number}
+				}
+				result.Existing++
+				continue
 			}
 			if !errors.Is(err, sql.ErrNoRows) {
 				return err
@@ -113,9 +130,14 @@ func (s *Store) AddMembers(ctx context.Context, teacher, class int64, members []
 			if _, err = tx.ExecContext(ctx, "INSERT INTO class_members VALUES(?,?,?)", class, m.Number, m.Name); err != nil {
 				return err
 			}
+			result.Added++
 		}
 		return nil
 	})
+	if err != nil {
+		return RosterImport{}, err
+	}
+	return result, nil
 }
 func (s *Store) ClassEntries(ctx context.Context, teacher, class int64, exam, state string) ([]ClassEntry, error) {
 	rows, err := s.QueryContext(ctx, "SELECT m.student_no,m.name,COALESCE(r.state,'missing'),COALESCE(r.id,'') FROM class_members m JOIN classes c ON c.id=m.class_id JOIN exams e ON e.id=? AND e.teacher_id=c.teacher_id LEFT JOIN users u ON u.student_no=m.student_no LEFT JOIN registrations r ON r.student_id=u.id AND r.exam_id=e.id AND r.state IN ('pending','confirmed') WHERE c.teacher_id=? AND c.id=? AND (?='' OR COALESCE(r.state,'missing')=?) ORDER BY m.student_no", exam, teacher, class, state, state)
