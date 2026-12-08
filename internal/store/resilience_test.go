@@ -106,6 +106,9 @@ func TestConcurrentSeatAndPaymentBurst(t *testing.T) {
 	exam := Exam{ID: "EX-BURST", Title: "并发演示", Region: "潍坊市", Venue: "考点", Room: "考场",
 		Opens: now.Add(-time.Hour).Unix(), Closes: now.Add(time.Hour).Unix(), Starts: now.Add(2 * time.Hour).Unix(),
 		Ends: now.Add(3 * time.Hour).Unix(), Capacity: seats, Fee: fee}
+	if err = s.SetCampusExamAuthority(ctx, "teacher", "TEST", true, now); err != nil {
+		t.Fatal(err)
+	}
 	if err = s.CreateExam(ctx, 1, exam); err != nil {
 		t.Fatal(err)
 	}

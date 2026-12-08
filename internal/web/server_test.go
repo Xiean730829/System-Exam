@@ -303,11 +303,15 @@ func TestPrivateEnrollmentFlow(t *testing.T) {
 	}
 	login(reg, "candidate", "Classroom-student-123!", "/student/exams")
 	limited := req(reg, "/student/exams/EX-2702", nil)
-	if limited.status != 200 || !strings.Contains(limited.body, "当前账号不在报名名单内") || strings.Contains(limited.body, "计科 2401 班") {
+	if limited.status != 404 || strings.Contains(limited.body, "计科 2401 班") {
 		t.Fatalf("名单外学生的场次详情未正确限制: %d", limited.status)
 	}
-	if blocked := req(reg, "/student/exams/EX-2702/register", url.Values{"csrf": {csrf(limited)}}); blocked.status != 403 {
-		t.Fatalf("名单外学生可以通过报名接口占位: %d", blocked.status)
+	list := req(reg, "/student/exams?all=1&q=EX-2702", nil)
+	if list.status != 200 || strings.Contains(list.body, "计算机基础") {
+		t.Fatalf("名单外学生可搜索到班级专场: %d", list.status)
+	}
+	if blocked := req(reg, "/student/exams/EX-2702/register", url.Values{"csrf": {csrf(req(reg, "/account", nil))}}); blocked.status != 404 {
+		t.Fatalf("名单外学生可以通过报名接口探测场次: %d", blocked.status)
 	}
 
 	if r = req(reg, "/teacher/classes", nil); r.status != 403 {
