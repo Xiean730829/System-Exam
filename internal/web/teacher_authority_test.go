@@ -92,4 +92,16 @@ func TestFormalTeacherCannotSelfAssignOrExportOtherClass(t *testing.T) {
 	if result := do(1, "/teacher/classes", url.Values{"name": {"未核验班级"}}); result.Code != 403 {
 		t.Fatalf("教师可以创建正式班级: %d", result.Code)
 	}
+	if err = db.RevokeClass(ctx, classID, "SCHOOL-2", now); err != nil {
+		t.Fatal(err)
+	}
+	if result := do(1, "/teacher/classes?class="+class+"&exam=roster", nil); result.Code != 404 {
+		t.Fatalf("撤销后旧会话仍可访问名单: %d", result.Code)
+	}
+	if result := do(1, "/teacher/grades?exam=EX-PRIVATE&export=csv", nil); result.Code != 404 {
+		t.Fatalf("撤销后旧会话仍可导出场次: %d", result.Code)
+	}
+	if result := do(1, "/teacher/exams", nil); result.Code != 200 || strings.Contains(result.Body.String(), "内部专场") {
+		t.Fatalf("会话应保留但场次应消失: %d", result.Code)
+	}
 }
