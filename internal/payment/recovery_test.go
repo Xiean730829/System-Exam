@@ -54,6 +54,9 @@ func testCheckout(t *testing.T) (*store.Store, string, store.Exam, []store.Order
 	exam := store.Exam{ID: "EX-PAY", Title: "校内考务", Region: "潍坊市", Venue: "考点", Room: "考场",
 		Opens: now.Add(-time.Hour).Unix(), Closes: now.Add(time.Hour).Unix(), Starts: now.Add(2 * time.Hour).Unix(),
 		Ends: now.Add(3 * time.Hour).Unix(), Capacity: 2, Fee: 3000}
+	if err = db.SetCampusExamAuthority(ctx, "teacher", "TEST", true, now); err != nil {
+		t.Fatal(err)
+	}
 	if err = db.CreateExam(ctx, 1, exam); err != nil {
 		t.Fatal(err)
 	}

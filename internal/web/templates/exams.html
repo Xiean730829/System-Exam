@@ -15,6 +15,7 @@
 <div class="error exam-feedback" id="exam-feedback" hidden>
  <span role="status">场次暂时无法更新，仍显示上一次的结果。</span><button class="btn secondary" type="button">重试</button>
 </div>
+<p class="screen-reader" id="exam-announcement" role="status" aria-atomic="true"></p>
 {{template "exam-list" .}}{{end}}
 {{define "exam-list"}}<section class="panel results" id="exam-results" aria-label="考试场次">
  <div class="panel-title"><h2 tabindex="-1">考试场次</h2><span class="note result-count">按考试时间排序</span></div>
@@ -22,7 +23,7 @@
  <div class="exam-slots">
  {{range .Exams}}{{$theme := examTheme .Title}}{{$progress := index $.Progress .ID}}<article class="exam-grid exam-row exam-themed theme-{{$theme}}">{{template "exam-emblem"}}<time class="exam-date" datetime="{{dateISO .Starts}}" aria-label="{{date .Starts}}"><span class="exam-month">{{month .Starts}} 月</span><strong>{{day .Starts}}</strong></time><div class="exam-name">{{template "exam-icon"}}<div><h3>{{.Title}}</h3><p class="note">{{clock .Starts}} · {{.Region}} · {{.Venue}} <span class="code">{{.ID}}</span>{{if .ClassID}} <span class="scope-tag">班级专场</span>{{end}}</p></div></div><span class="deadline">{{dateTime .Closes}}</span><span class="fee">¥{{money .Fee}}</span>{{if eq $progress.State "confirmed"}}<span class="badge">已确认</span><a class="btn secondary row-action" href="/student/registrations/{{$progress.Registration}}/ticket" aria-label="查看凭证 {{.Title}} {{date .Starts}}">查看凭证</a>
  {{else if and (eq $progress.State "pending") $progress.OrderID}}<span class="badge registration-pending">{{if le $progress.Expires $.Now}}待核对{{else}}待缴费{{end}}</span><a class="btn secondary row-action" href="/student/pay/{{$progress.OrderID}}" aria-label="{{if le $progress.Expires $.Now}}查看订单{{else}}继续缴费{{end}} {{.Title}} {{date .Starts}}">{{if le $progress.Expires $.Now}}查看订单{{else}}继续缴费{{end}}</a>
- {{else}}<span class="badge {{if or (gt .Opens $.Now) (le .Closes $.Now) (le .Remaining 0)}}registration-expired{{end}}">{{if and (le .Opens $.Now) (gt .Closes $.Now) (gt .Remaining 0)}}余 {{.Remaining}} 位{{else}}{{examStatus . $.Now}}{{end}}</span><a class="btn secondary row-action" href="/student/exams/{{.ID}}" aria-label="查看场次 {{.Title}} {{date .Starts}} {{.Venue}}">查看场次</a>{{end}}</article>{{end}}
+ {{else}}<span class="badge {{if or (gt .Opens $.Now) (le .Closes $.Now) (le .Remaining 0)}}registration-expired{{end}}">{{if and (le .Opens $.Now) (gt .Closes $.Now) (gt .Remaining 0)}}余 {{.Remaining}} 位{{else}}{{examStatus . $.Now}}{{end}}</span><a class="btn secondary row-action" href="/student/exams/{{.ID}}{{if $.ReturnTo}}?back={{$.ReturnTo}}{{end}}" aria-label="查看场次 {{.Title}} {{date .Starts}} {{.Venue}}">查看场次</a>{{end}}</article>{{end}}
  {{range slots .Size (len .Exams)}}<div class="exam-row blank" aria-hidden="true"></div>{{end}}
  {{if not .Exams}}<p class="empty note">没有匹配的场次。可以调整地区、月份或关键词。</p>{{end}}
  </div>

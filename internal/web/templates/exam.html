@@ -8,6 +8,6 @@
  {{else if and (eq $progress.State "pending") $progress.OrderID}}<a class="btn" href="/student/pay/{{$progress.OrderID}}">{{if le $progress.Expires .Now}}查看订单状态{{else}}继续缴费{{end}}</a>
  {{else}}<form data-submit-once method="post" action="/student/exams/{{.Exam.ID}}/register"><input type="hidden" name="csrf" value="{{.CSRF}}">
  <button class="btn" type="submit" {{if or (not .CanEnroll) (lt .Now .Exam.Opens) (ge .Now .Exam.Closes) (le .Exam.Remaining 0)}}disabled{{end}}>确认报名并去缴费</button>
- </form>{{end}}<a class="btn secondary" href="/student/exams">返回场次</a>
+ </form>{{end}}{{if .ReturnTo}}<a class="btn secondary" href="{{.ReturnTo}}">返回筛选结果</a>{{else}}<a class="btn secondary" href="/student/exams">返回场次</a>{{end}}
  </div>
 </div></section>{{end}}

@@ -51,13 +51,16 @@ func run(logger *slog.Logger) error {
 	checkDB := flag.Bool("check-db", false, "检查 EXAM_DB 的 SQLite 完整性和外键")
 	resetUser := flag.String("reset-user", "", "用 EXAM_NEW_PASSWORD 重置已存在的账号密码")
 	reviewPayments := flag.Bool("payment-review", false, "列出待人工排查的微信订单")
-	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	mode := env("EXAM_PAYMENT_MODE", "mock")
 	if mode != "mock" && mode != "wechat" {
 		return errors.New("EXAM_PAYMENT_MODE 只接受 mock 或 wechat")
 	}
+	if len(os.Args) > 1 && os.Args[1] == "permissions" {
+		return managePermissions(ctx, logger, env("EXAM_DB", "data/"+mode+".db"), mode, os.Args[2:])
+	}
+	flag.Parse()
 	if *demo && mode != "mock" {
 		return errors.New("演示初始化只适用于模拟模式")
 	}

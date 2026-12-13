@@ -18,7 +18,7 @@ func (s *Store) GradeRelease(ctx context.Context, teacher int64, exam string) (G
 		(SELECT COUNT(*) FROM grades g JOIN registrations r ON r.id=g.registration_id
 		  WHERE r.exam_id=t.exam_id AND r.state='confirmed'),
 		(SELECT COALESCE(MAX(a.id),0) FROM grade_activity a WHERE a.exam_id=t.exam_id)
-		FROM exam_statistics t WHERE t.teacher_id=? AND t.exam_id=?`,
+		FROM exam_statistics t JOIN exams e ON e.id=t.exam_id WHERE `+teacherExamAccess+` AND e.id=?`,
 		teacher, exam).Scan(&release.Confirmed, &release.Pending, &release.Graded, &release.Revision)
 	return release, err
 }
@@ -31,7 +31,7 @@ type GradeEvent struct {
 func (s *Store) GradeEvents(ctx context.Context, teacher int64, exam string) ([]GradeEvent, error) {
 	rows, err := s.QueryContext(ctx, `SELECT a.action,COALESCE(a.registration_id,''),a.occurred_at
 		FROM grade_activity a JOIN exams e ON e.id=a.exam_id
-		WHERE e.teacher_id=? AND a.exam_id=? ORDER BY a.id DESC LIMIT 12`, teacher, exam)
+		WHERE `+teacherExamAccess+` AND a.exam_id=? ORDER BY a.id DESC LIMIT 12`, teacher, exam)
 	if err != nil {
 		return nil, err
 	}
@@ -47,15 +47,29 @@ func (s *Store) GradeEvents(ctx context.Context, teacher int64, exam string) ([]
 	return events, rows.Err()
 }
 
-func (s *Store) SaveGrade(ctx context.Context, teacher int64, exam, registration string, score int, now time.Time) error {
+const gradeRevision = "(SELECT COALESCE(MAX(id),0) FROM grade_activity WHERE registration_id=r.id)"
+
+var ErrGradeChanged = errors.New("成绩草稿已更新")
+
+func (s *Store) SaveGrade(ctx context.Context, teacher int64, exam, registration string, score int, expectedRevision int64, now time.Time) error {
 	return s.Transaction(ctx, func(tx *sql.Tx) error {
-		result, err := tx.ExecContext(ctx, `INSERT INTO grades
-			SELECT r.id,?,? FROM registrations r JOIN exams e ON e.id=r.exam_id
-			WHERE r.id=? AND e.id=? AND e.teacher_id=? AND r.state='confirmed'
-			AND e.ends_at<=? AND e.published_at IS NULL
-			ON CONFLICT(registration_id) DO UPDATE SET score=excluded.score,updated_at=excluded.updated_at`,
-			score, now.Unix(), registration, exam, teacher, now.Unix())
-		if err = requireChange(result, err); err != nil {
+		var current sql.NullInt64
+		var revision int64
+		err := tx.QueryRowContext(ctx, `SELECT g.score,`+gradeRevision+` FROM registrations r
+			JOIN exams e ON e.id=r.exam_id LEFT JOIN grades g ON g.registration_id=r.id
+			WHERE r.id=? AND e.id=? AND `+teacherExamAccess+` AND r.state='confirmed'
+			AND e.ends_at<=? AND e.published_at IS NULL`, registration, exam, teacher, now.Unix()).Scan(&current, &revision)
+		if err != nil {
+			return err
+		}
+		if current.Valid && current.Int64 == int64(score) {
+			return nil
+		}
+		if revision != expectedRevision {
+			return ErrGradeChanged
+		}
+		if _, err = tx.ExecContext(ctx, `INSERT INTO grades(registration_id,score,updated_at) VALUES(?,?,?)
+			ON CONFLICT(registration_id) DO UPDATE SET score=excluded.score,updated_at=excluded.updated_at`, registration, score, now.Unix()); err != nil {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO grade_activity(exam_id,teacher_id,registration_id,action,occurred_at)
@@ -77,13 +91,13 @@ func (s *Store) Publish(ctx context.Context, teacher int64, tokenHash, exam stri
 			return ErrSessionExpired
 		}
 		// Verify the reviewed revision and completeness within the same write transaction.
-		result, err := tx.ExecContext(ctx, `UPDATE exams SET published_at=?
-			WHERE id=? AND teacher_id=? AND ends_at<=? AND published_at IS NULL
-			AND (SELECT COALESCE(MAX(id),0) FROM grade_activity WHERE exam_id=exams.id)=?
-			AND NOT EXISTS (SELECT 1 FROM registrations WHERE exam_id=exams.id AND state='pending')
-			AND EXISTS (SELECT 1 FROM registrations WHERE exam_id=exams.id AND state='confirmed')
+		result, err := tx.ExecContext(ctx, `UPDATE exams AS e SET published_at=?
+			WHERE e.id=? AND `+teacherExamAccess+` AND ends_at<=? AND published_at IS NULL
+			AND (SELECT COALESCE(MAX(id),0) FROM grade_activity WHERE exam_id=e.id)=?
+			AND NOT EXISTS (SELECT 1 FROM registrations WHERE exam_id=e.id AND state='pending')
+			AND EXISTS (SELECT 1 FROM registrations WHERE exam_id=e.id AND state='confirmed')
 			AND NOT EXISTS (SELECT 1 FROM registrations r LEFT JOIN grades g ON g.registration_id=r.id
-				WHERE r.exam_id=exams.id AND r.state='confirmed' AND g.registration_id IS NULL)`,
+				WHERE r.exam_id=e.id AND r.state='confirmed' AND g.registration_id IS NULL)`,
 			now.Unix(), exam, teacher, now.Unix(), revision)
 		if err = requireChange(result, err); err != nil {
 			return err
