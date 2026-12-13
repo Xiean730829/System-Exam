@@ -54,7 +54,7 @@ type Data struct {
 	Previous, Next, Export                                                                             string
 	Page, Pages, Count, Size                                                                           int
 	Now                                                                                                int64
-	Demo, Secure, Open, CanPublish, MockPayment                                                        bool
+	Demo, Secure, Open, CanPublish, MockPayment, CanCreateCampusExam                                   bool
 	User                                                                                               store.User
 	Exam                                                                                               store.Exam
 	Order                                                                                              store.Order

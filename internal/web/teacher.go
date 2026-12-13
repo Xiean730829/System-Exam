@@ -28,8 +28,13 @@ func (s *Server) teacherExams(w http.ResponseWriter, r *http.Request, u store.Us
 		s.dbError(w, r, u, err)
 		return
 	}
+	campus, err := s.config.Store.CampusExamAuthority(r.Context(), u.ID)
+	if err != nil {
+		s.dbError(w, r, u, err)
+		return
+	}
 	pages, prev, next := pageLinks(r, count, page, size)
-	s.view(w, r, "teacher", Data{Classes: classes, Title: "场次管理", View: "teacher-exams", User: u, Exams: exams, Page: page, Pages: pages, Previous: prev, Next: next, Count: count, Size: size}, 0)
+	s.view(w, r, "teacher", Data{Classes: classes, CanCreateCampusExam: campus, Title: "场次管理", View: "teacher-exams", User: u, Exams: exams, Page: page, Pages: pages, Previous: prev, Next: next, Count: count, Size: size}, 0)
 }
 
 var currency = regexp.MustCompile("^[0-9]{1,4}(\\.[0-9]{1,2})?$")
@@ -75,7 +80,7 @@ func (s *Server) createExam(w http.ResponseWriter, r *http.Request, u store.User
 		return
 	}
 	if err := s.config.Store.CreateExam(r.Context(), u.ID, e); errors.Is(err, store.ErrExamScope) {
-		s.fail(w, r, u, http.StatusForbidden, "报名范围必须选择你管理的班级。")
+		s.fail(w, r, u, http.StatusForbidden, "发布班级专场需要教务确认的班级，发布公开场次需要单独的考务授权。")
 		return
 	} else if err != nil {
 		s.dbError(w, r, u, err)
@@ -92,7 +97,9 @@ func (s *Server) teacherScope(w http.ResponseWriter, r *http.Request, u store.Us
 		return d, false
 	}
 	d.Exams = list
-	if d.ExamID == "" && len(list) > 0 {
+	if view == "teacher-classes" && d.ExamID == "roster" {
+		d.ExamID = ""
+	} else if d.ExamID == "" && len(list) > 0 {
 		d.ExamID = list[0].ID
 	}
 	if d.ExamID != "" {
@@ -190,10 +197,12 @@ func (s *Server) teacherEntries(w http.ResponseWriter, r *http.Request, u store.
 	d.Export = r.URL.Path + "?" + selection.Encode()
 	// The publish action repeats these checks in the database to avoid a race.
 	if grades && d.Exam.Published == 0 && d.Exam.Ends <= d.Now && d.Summary.Confirmed > 0 {
-		if err = s.config.Store.QueryRowContext(r.Context(), "SELECT COUNT(*) FROM registrations r LEFT JOIN grades g ON g.registration_id=r.id WHERE r.exam_id=? AND r.state='confirmed' AND g.registration_id IS NULL", d.ExamID).Scan(&d.Outstanding); err != nil {
+		release, err := s.config.Store.GradeRelease(r.Context(), u.ID, d.ExamID)
+		if err != nil {
 			s.dbError(w, r, u, err)
 			return
 		}
+		d.Outstanding = release.Confirmed - release.Graded
 		d.CanPublish = d.Outstanding == 0 && d.Summary.Registered == d.Summary.Confirmed
 	}
 	s.view(w, r, "teacher", d, 0)
@@ -237,6 +246,16 @@ func (s *Server) classScope(w http.ResponseWriter, r *http.Request, u store.User
 		s.dbError(w, r, u, err)
 		return d, false
 	}
+	if d.Exam.ClassID > 0 {
+		var scoped []store.Class
+		for _, class := range classes {
+			if class.ID == d.Exam.ClassID {
+				scoped = []store.Class{class}
+				break
+			}
+		}
+		classes = scoped
+	}
 	d.Classes = classes
 	if view == "teacher-classes" && d.ClassID == "" && len(classes) > 0 {
 		d.ClassID = strconv.FormatInt(classes[0].ID, 10)
@@ -262,10 +281,10 @@ func (s *Server) classes(w http.ResponseWriter, r *http.Request, u store.User) {
 	if added, existing := number(q.Get("added"), 0, 200, 0), number(q.Get("existing"), 0, 200, 0); added+existing > 0 && added+existing <= 200 {
 		d.Message = fmt.Sprintf("名单已处理：新增 %d 人，已有相同记录 %d 条。", added, existing)
 	}
-	if d.ExamID != "" && d.ClassID != "" {
+	if d.ClassID != "" {
 		id, _ := strconv.ParseInt(d.ClassID, 10, 64)
 		d.State = r.URL.Query().Get("state")
-		if d.State != "missing" && d.State != "pending" && d.State != "confirmed" {
+		if d.ExamID == "" || (d.State != "missing" && d.State != "pending" && d.State != "confirmed") {
 			d.State = ""
 		}
 		rows, err := s.config.Store.ClassEntries(r.Context(), u.ID, id, d.ExamID, d.State)
@@ -274,6 +293,10 @@ func (s *Server) classes(w http.ResponseWriter, r *http.Request, u store.User) {
 			return
 		}
 		d.Roster = rows
+		if d.ExamID == "" {
+			s.view(w, r, "teacher", d, 0)
+			return
+		}
 		if r.URL.Query().Get("export") == "csv" {
 			out := make([][]string, 0, len(rows))
 			for _, row := range rows {
@@ -291,6 +314,10 @@ func (s *Server) classes(w http.ResponseWriter, r *http.Request, u store.User) {
 	s.view(w, r, "teacher", d, 0)
 }
 func (s *Server) saveClass(w http.ResponseWriter, r *http.Request, u store.User) {
+	if !s.demoMode() {
+		s.fail(w, r, u, http.StatusForbidden, "正式班级和学生名单由考务管理员按教务记录维护。")
+		return
+	}
 	name := trim(r.PostForm.Get("name"), 90)
 	if name == "" {
 		s.fail(w, r, u, 400, "请填写班级名称。")
@@ -316,6 +343,10 @@ func (s *Server) saveClass(w http.ResponseWriter, r *http.Request, u store.User)
 	http.Redirect(w, r, "/teacher/classes", 303)
 }
 func (s *Server) saveMembers(w http.ResponseWriter, r *http.Request, u store.User) {
+	if !s.demoMode() {
+		s.fail(w, r, u, http.StatusForbidden, "正式班级和学生名单由考务管理员按教务记录维护。")
+		return
+	}
 	class := int64(number(r.PostForm.Get("class"), 1, 1_000_000_000, 0))
 	var members []store.Member
 	separators := strings.NewReplacer("，", ",", "\t", ",")

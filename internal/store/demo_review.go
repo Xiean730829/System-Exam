@@ -77,3 +77,24 @@ func seedDemoExtras(ctx context.Context, tx *sql.Tx, now time.Time) error {
 	_, err = tx.ExecContext(ctx, "INSERT INTO exam_class_scope(exam_id,class_id) VALUES(?,?)", exam, class)
 	return err
 }
+
+func seedAuthorizedDemo(ctx context.Context, tx *sql.Tx, now time.Time) error {
+	if err := seedDemoExtras(ctx, tx, now); err != nil {
+		return err
+	}
+	entry, err := tx.ExecContext(ctx, "INSERT INTO settings VALUES('demo_authority_initialized','1') ON CONFLICT DO NOTHING")
+	if err = requireChange(entry, err); errors.Is(err, sql.ErrNoRows) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO campus_exam_organizers
+		SELECT id FROM users WHERE role='teacher'`); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO verified_classes SELECT id FROM classes"); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, "INSERT OR IGNORE INTO authorized_exams SELECT id FROM exams")
+	return err
+}

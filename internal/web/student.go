@@ -27,7 +27,7 @@ func (s *Server) exams(w http.ResponseWriter, r *http.Request, u store.User) {
 		f.From = from.Unix()
 		f.Until = from.AddDate(0, 1, 0).Unix()
 	}
-	options, err := s.config.Store.Regions(r.Context())
+	options, err := s.config.Store.Regions(r.Context(), u.ID)
 	if err != nil {
 		s.dbError(w, r, u, err)
 		return
@@ -73,7 +73,7 @@ func locationOptions(options map[string][]string, region string) ([]string, []st
 	return regions, venues
 }
 func (s *Server) exam(w http.ResponseWriter, r *http.Request, u store.User) {
-	exam, err := s.config.Store.Exam(r.Context(), r.PathValue("exam"))
+	exam, err := s.config.Store.StudentExam(r.Context(), u.ID, r.PathValue("exam"))
 	if err != nil {
 		s.dbError(w, r, u, err)
 		return
@@ -101,6 +101,10 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request, u store.User) {
 	if errors.Is(err, context.DeadlineExceeded) || store.IsBusy(err) {
 		w.Header().Set("Retry-After", "5")
 		s.fail(w, r, u, http.StatusServiceUnavailable, "暂时无法确认报名，请先查看「我的报名」再重试。")
+		return
+	}
+	if errors.Is(err, store.ErrExamScope) {
+		s.fail(w, r, u, http.StatusNotFound, "场次不存在或当前账号无法报名。")
 		return
 	}
 	if err != nil {
