@@ -157,3 +157,44 @@ func TestCampusExamAuthorityIsIndependent(t *testing.T) {
 		t.Fatalf("公开权限撤销影响班级分配: %v %v", classes, err)
 	}
 }
+
+func TestReassignmentNeverRestoresOldExamGrant(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(ctx, filepath.Join(t.TempDir(), "terms.db"), "mock")
+	must(t, err)
+	defer db.DB.Close()
+	now := time.Now()
+	must(t, db.CreateUser(ctx, User{Username: "teacher", Email: "t@example.invalid", Name: "教师", Role: "teacher", Password: "test"}))
+	class, err := db.AssignClass(ctx, 0, "teacher", "班级", nil, "A1", now)
+	must(t, err)
+	mkExam := func(id string, classID int64) Exam {
+		return Exam{ID: id, ClassID: classID, Title: "考试", Region: "校区", Venue: "楼", Room: "101", Opens: now.Add(-time.Hour).Unix(), Closes: now.Add(time.Hour).Unix(), Starts: now.Add(2 * time.Hour).Unix(), Ends: now.Add(3 * time.Hour).Unix(), Fee: 100, Capacity: 10}
+	}
+	must(t, db.CreateExam(ctx, 1, mkExam("CLASS", class)))
+	must(t, db.RevokeClass(ctx, class, "A1-end", now))
+	_, err = db.AssignClass(ctx, class, "teacher", "", nil, "A2", now)
+	must(t, err)
+	if classes, err := db.Classes(ctx, 1); err != nil || len(classes) != 1 {
+		t.Fatalf("新任期不能读取班级: %v %v", classes, err)
+	}
+	if _, err := db.OwnExam(ctx, 1, "CLASS"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("旧班级场次权限恢复: %v", err)
+	}
+	must(t, db.HandoffExam(ctx, "CLASS", "teacher", "approve", now))
+	if _, err := db.OwnExam(ctx, 1, "CLASS"); err != nil {
+		t.Fatalf("重新授权失败: %v", err)
+	}
+	must(t, db.SetCampusExamAuthority(ctx, "teacher", "P1", true, now))
+	must(t, db.CreateExam(ctx, 1, mkExam("PUBLIC", 0)))
+	must(t, db.SetCampusExamAuthority(ctx, "teacher", "P1-end", false, now))
+	must(t, db.SetCampusExamAuthority(ctx, "teacher", "P2", true, now))
+	if _, err := db.OwnExam(ctx, 1, "PUBLIC"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("旧公开场次权限恢复: %v", err)
+	}
+	must(t, db.CreateExam(ctx, 1, mkExam("PUBLIC-NEW", 0)))
+	var terms int
+	must(t, db.QueryRowContext(ctx, "SELECT COUNT(*) FROM teaching_terms WHERE teacher_id=1").Scan(&terms))
+	if terms != 4 {
+		t.Fatalf("任期数 %d", terms)
+	}
+}

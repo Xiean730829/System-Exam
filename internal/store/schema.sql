@@ -106,3 +106,21 @@ CREATE TABLE IF NOT EXISTS authority_activity (
 CREATE TABLE IF NOT EXISTS authorized_exams (
  exam_id TEXT PRIMARY KEY REFERENCES exams(id) ON DELETE CASCADE
 );
+
+-- 每次任职使用独立编号；旧授权不会在再次任职时复活。
+CREATE TABLE IF NOT EXISTS teaching_terms (
+ id INTEGER PRIMARY KEY, teacher_id INTEGER NOT NULL REFERENCES users(id),
+ class_id INTEGER REFERENCES classes(id), duty TEXT NOT NULL CHECK(duty IN ('lead','campus')),
+ starts_at INTEGER NOT NULL, ends_at INTEGER, revoked_at INTEGER,
+ CHECK((duty='lead' AND class_id IS NOT NULL) OR (duty='campus' AND class_id IS NULL))
+);
+CREATE INDEX IF NOT EXISTS teaching_terms_teacher ON teaching_terms(teacher_id,class_id,duty);
+CREATE UNIQUE INDEX IF NOT EXISTS teaching_terms_current_class ON teaching_terms(class_id) WHERE duty='lead' AND revoked_at IS NULL AND ends_at IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS teaching_terms_current_campus ON teaching_terms(teacher_id) WHERE duty='campus' AND revoked_at IS NULL AND ends_at IS NULL;
+CREATE TABLE IF NOT EXISTS exam_grants (
+ exam_id TEXT NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
+ term_id INTEGER NOT NULL REFERENCES teaching_terms(id), action TEXT NOT NULL,
+ starts_at INTEGER NOT NULL, ends_at INTEGER, revoked_at INTEGER,
+ PRIMARY KEY(exam_id,term_id,action)
+);
+CREATE INDEX IF NOT EXISTS exam_grants_lookup ON exam_grants(exam_id,action,term_id);

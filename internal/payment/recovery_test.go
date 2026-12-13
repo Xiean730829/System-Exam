@@ -193,3 +193,38 @@ func TestCheckoutUsesPerOrderAdmission(t *testing.T) {
 		}
 	}
 }
+
+func TestPaymentConflictsDoNotCredit(t *testing.T) {
+	ctx := context.Background()
+	db, _, exam, orders := testCheckout(t)
+	now := time.Now()
+	for _, order := range orders {
+		if err := db.MarkStarted(ctx, order.ID, order.StudentID, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	receipt := store.Receipt{OrderID: orders[0].ID, Provider: "wechat", TransactionID: "same-transaction", Currency: "CNY", Amount: orders[0].Fee + 1, PaidAt: now.Unix()}
+	if err := db.Confirm(ctx, receipt); !errors.Is(err, store.ErrPaymentMismatch) {
+		t.Fatalf("金额错误: %v", err)
+	}
+	receipt.Amount = orders[0].Fee
+	if err := db.Confirm(ctx, receipt); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Confirm(ctx, receipt); err != nil {
+		t.Fatal(err)
+	}
+	receipt.OrderID = orders[1].ID
+	if err := db.Confirm(ctx, receipt); !errors.Is(err, store.ErrPaymentMismatch) {
+		t.Fatalf("交易号重复: %v", err)
+	}
+	receipt.OrderID = orders[0].ID
+	receipt.TransactionID = "another-transaction"
+	if err := db.Confirm(ctx, receipt); !errors.Is(err, store.ErrPaymentMismatch) {
+		t.Fatalf("已付款订单流水冲突: %v", err)
+	}
+	report, err := db.Report(ctx, 1, exam.ID)
+	if err != nil || report.Confirmed != 1 || report.PaidCents != orders[0].Fee {
+		t.Fatalf("入账结果: %+v %v", report, err)
+	}
+}

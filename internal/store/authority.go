@@ -12,13 +12,15 @@ import (
 var ErrClassAssignment = errors.New("需要教务确认的班级或场次权限")
 
 // This expression uses exams alias e. A class assignment never transfers exam ownership.
-const activeExam = `EXISTS (SELECT 1 FROM authorized_exams WHERE exam_id=e.id) AND (
-	(NOT EXISTS (SELECT 1 FROM exam_class_scope WHERE exam_id=e.id)
-	 AND EXISTS (SELECT 1 FROM campus_exam_organizers WHERE teacher_id=e.teacher_id))
-	OR EXISTS (SELECT 1 FROM exam_class_scope scope JOIN verified_classes v ON v.class_id=scope.class_id
-		JOIN classes assigned ON assigned.id=scope.class_id
-		WHERE scope.exam_id=e.id AND assigned.teacher_id=e.teacher_id)
-)`
+const activeExam = `EXISTS (SELECT 1 FROM exam_grants g JOIN teaching_terms t ON t.id=g.term_id
+ WHERE g.exam_id=e.id AND g.action='owner' AND t.teacher_id=e.teacher_id
+ AND t.revoked_at IS NULL AND g.revoked_at IS NULL
+ AND t.starts_at<=unixepoch() AND (t.ends_at IS NULL OR t.ends_at>unixepoch())
+ AND g.starts_at<=unixepoch() AND (g.ends_at IS NULL OR g.ends_at>unixepoch())
+ AND ((t.duty='campus' AND NOT EXISTS (SELECT 1 FROM exam_class_scope WHERE exam_id=e.id)
+       AND EXISTS (SELECT 1 FROM campus_exam_organizers WHERE teacher_id=t.teacher_id))
+   OR (t.duty='lead' AND EXISTS (SELECT 1 FROM exam_class_scope sc JOIN verified_classes v ON v.class_id=sc.class_id
+       JOIN classes c ON c.id=sc.class_id WHERE sc.exam_id=e.id AND c.id=t.class_id AND c.teacher_id=t.teacher_id))))`
 
 const teacherExamAccess = "e.teacher_id=? AND " + activeExam
 
@@ -55,9 +57,16 @@ func (s *Store) SetCampusExamAuthority(ctx context.Context, username, reference 
 			if err != nil {
 				return err
 			}
+			if _, err = tx.ExecContext(ctx, `INSERT INTO teaching_terms(teacher_id,duty,starts_at)
+                SELECT ?, 'campus', ? WHERE NOT EXISTS (SELECT 1 FROM teaching_terms WHERE teacher_id=? AND duty='campus' AND revoked_at IS NULL AND ends_at IS NULL)`, id, now.Unix(), id); err != nil {
+				return err
+			}
 			return authorityEvent(ctx, tx, "campus_granted", strconv.FormatInt(id, 10), reference, 0, id, now)
 		}
 		if _, err = tx.ExecContext(ctx, "DELETE FROM campus_exam_organizers WHERE teacher_id=?", id); err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE teaching_terms SET revoked_at=? WHERE teacher_id=? AND duty='campus' AND revoked_at IS NULL`, now.Unix(), id); err != nil {
 			return err
 		}
 		return authorityEvent(ctx, tx, "campus_revoked", strconv.FormatInt(id, 10), reference, id, 0, now)
@@ -90,6 +99,13 @@ func (s *Store) AssignClass(ctx context.Context, class int64, username, name str
 				return err
 			}
 		}
+		if _, err = tx.ExecContext(ctx, `UPDATE teaching_terms SET revoked_at=? WHERE class_id=? AND duty='lead' AND teacher_id<>? AND revoked_at IS NULL`, now.Unix(), assigned, teacher); err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, `INSERT INTO teaching_terms(teacher_id,class_id,duty,starts_at)
+            SELECT ?,?,'lead',? WHERE NOT EXISTS (SELECT 1 FROM teaching_terms WHERE class_id=? AND duty='lead' AND revoked_at IS NULL AND ends_at IS NULL)`, teacher, assigned, now.Unix(), assigned); err != nil {
+			return err
+		}
 		if _, err = tx.ExecContext(ctx, "DELETE FROM class_members WHERE class_id=?", assigned); err != nil {
 			return err
 		}
@@ -115,6 +131,9 @@ func (s *Store) RevokeClass(ctx context.Context, class int64, reference string, 
 		err := tx.QueryRowContext(ctx, `DELETE FROM verified_classes WHERE class_id=?
 			RETURNING (SELECT teacher_id FROM classes WHERE id=?)`, class, class).Scan(&previous)
 		if err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE teaching_terms SET revoked_at=? WHERE class_id=? AND duty='lead' AND revoked_at IS NULL`, now.Unix(), class); err != nil {
 			return err
 		}
 		return authorityEvent(ctx, tx, "class_revoked", strconv.FormatInt(class, 10), reference, previous, 0, now)
@@ -152,6 +171,23 @@ func (s *Store) HandoffExam(ctx context.Context, exam, username, reference strin
 		if _, err = tx.ExecContext(ctx, "INSERT INTO authorized_exams VALUES(?) ON CONFLICT DO NOTHING", exam); err != nil {
 			return err
 		}
+		if err = grantExamOwner(ctx, tx, exam, id, now); err != nil {
+			return err
+		}
 		return authorityEvent(ctx, tx, "exam_handed_off", exam, reference, previous, id, now)
 	})
+}
+
+// grantExamOwner binds the responsibility to the currently active assignment.
+func grantExamOwner(ctx context.Context, tx *sql.Tx, exam string, teacher int64, now time.Time) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE exam_grants SET revoked_at=? WHERE exam_id=? AND action='owner' AND revoked_at IS NULL`, now.Unix(), exam); err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, `INSERT INTO exam_grants(exam_id,term_id,action,starts_at,revoked_at)
+        SELECT e.id,t.id,'owner',?,NULL FROM exams e JOIN teaching_terms t ON t.teacher_id=e.teacher_id
+        WHERE e.id=? AND t.teacher_id=? AND t.revoked_at IS NULL AND t.ends_at IS NULL
+        AND ((t.duty='campus' AND NOT EXISTS (SELECT 1 FROM exam_class_scope WHERE exam_id=e.id))
+        OR (t.duty='lead' AND t.class_id=(SELECT class_id FROM exam_class_scope WHERE exam_id=e.id)))
+        ON CONFLICT(exam_id,term_id,action) DO UPDATE SET starts_at=excluded.starts_at, revoked_at=NULL`, now.Unix(), exam, teacher)
+	return requireChange(result, err)
 }

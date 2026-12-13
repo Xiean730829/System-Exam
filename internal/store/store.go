@@ -261,8 +261,10 @@ func (s *Store) CreateExam(ctx context.Context, teacher int64, e Exam) error {
 				return err
 			}
 		}
-		_, err = tx.ExecContext(ctx, "INSERT INTO authorized_exams VALUES(?)", e.ID)
-		return err
+		if _, err = tx.ExecContext(ctx, "INSERT INTO authorized_exams VALUES(?)", e.ID); err != nil {
+			return err
+		}
+		return grantExamOwner(ctx, tx, e.ID, teacher, time.Now())
 	})
 }
 

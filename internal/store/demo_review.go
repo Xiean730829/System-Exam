@@ -95,6 +95,17 @@ func seedAuthorizedDemo(ctx context.Context, tx *sql.Tx, now time.Time) error {
 	if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO verified_classes SELECT id FROM classes"); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, "INSERT OR IGNORE INTO authorized_exams SELECT id FROM exams")
+	if _, err = tx.ExecContext(ctx, "INSERT OR IGNORE INTO authorized_exams SELECT id FROM exams"); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO teaching_terms(teacher_id,duty,starts_at) SELECT teacher_id,'campus',? FROM campus_exam_organizers`, now.Unix()); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO teaching_terms(teacher_id,class_id,duty,starts_at) SELECT c.teacher_id,c.id,'lead',? FROM classes c JOIN verified_classes v ON v.class_id=c.id`, now.Unix()); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO exam_grants(exam_id,term_id,action,starts_at)
+       SELECT e.id,t.id,'owner',? FROM exams e JOIN teaching_terms t ON t.teacher_id=e.teacher_id
+       LEFT JOIN exam_class_scope sc ON sc.exam_id=e.id WHERE (sc.class_id IS NULL AND t.duty='campus') OR (sc.class_id=t.class_id AND t.duty='lead')`, now.Unix())
 	return err
 }
