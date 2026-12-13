@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/Xiean730829/System-Exam/internal/auth"
@@ -38,17 +39,18 @@ type Config struct {
 	Logger             *slog.Logger
 }
 type Server struct {
-	config       Config
-	cookies      auth.Cookies
-	host         string
-	template     map[string]*template.Template
-	limiter      auth.Limiter
-	loginSources auth.BurstLimiter
-	dummyHash    string
-	publishKey   string
-	authWork     chan struct{}
-	bookings     chan struct{}
-	callbacks    chan struct{}
+	config                Config
+	cookies               auth.Cookies
+	host                  string
+	template              map[string]*template.Template
+	limiter               auth.Limiter
+	loginSources          auth.BurstLimiter
+	loginCapacityRejected atomic.Uint64
+	dummyHash             string
+	publishKey            string
+	authWork              chan struct{}
+	bookings              chan struct{}
+	callbacks             chan struct{}
 }
 type Data struct {
 	Title, View, CSRF, Message, Error, Region, Venue, Month, Search, ExamID, ClassID, ClassName, State string

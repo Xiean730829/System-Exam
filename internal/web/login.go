@@ -1,11 +1,13 @@
 package web
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net/http"
 	"net/url"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -119,25 +121,47 @@ func (s *Server) login(role string) http.HandlerFunc {
 		d := loginData(role, loginReturn(role, r.PostForm.Get("next")))
 		d.Username = trim(name, 64)
 		now := time.Now()
-		sourceAllowed := s.loginSources.Allow(s.clientIP(r), now)
-		accountAllowed := false
-		if sourceAllowed {
-			accountAllowed = s.limiter.Allow("login-user:"+auth.TokenHash(d.Username), 8, 10*time.Minute, now)
-		}
-		if !sourceAllowed || !accountAllowed {
-			retry := "600"
-			if !sourceAllowed {
-				retry = "1"
-			}
-			w.Header().Set("Retry-After", retry)
+
+		if !s.loginSources.Allow(s.clientIP(r), now) {
+			w.Header().Set("Retry-After", "1")
 			d.Error = "尝试次数过多，请稍后重试。"
 			s.view(w, r, "login", d, http.StatusTooManyRequests)
 			return
 		}
 		if !s.takeSlot(w, r, store.User{}, s.authWork, "登录请求较多，请稍后重试。") {
+			s.loginCapacityRejected.Add(1)
+			s.config.Logger.Warn("登录密码计算容量不足", "count", s.loginCapacityRejected.Load())
 			return
 		}
 		defer func() { <-s.authWork }()
+		key, lease := auth.TokenHash(d.Username), auth.Token()
+		wait, err := s.config.Store.ReserveLogin(r.Context(), key, lease, now)
+		if err != nil {
+			if errors.Is(err, store.ErrLoginLimitCapacity) {
+				s.loginCapacityRejected.Add(1)
+				s.config.Logger.Warn("登录限流记录容量不足", "count", s.loginCapacityRejected.Load())
+				w.Header().Set("Retry-After", "60")
+				s.fail(w, r, store.User{}, http.StatusServiceUnavailable, "登录请求较多，请稍后重试。")
+				return
+			}
+			s.dbError(w, r, store.User{}, err)
+			return
+		}
+		if wait > 0 {
+			w.Header().Set("Retry-After", strconv.FormatInt(wait, 10))
+			d.Error = "尝试次数过多，请稍后重试。"
+			s.view(w, r, "login", d, http.StatusTooManyRequests)
+			return
+		}
+		finished := false
+		defer func() {
+			if !finished {
+				cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				_ = s.config.Store.CancelLogin(cleanup, key, lease)
+			}
+		}()
+
 		user, err := s.config.Store.UserByUsername(r.Context(), d.Username)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			s.dbError(w, r, store.User{}, err)
@@ -150,6 +174,15 @@ func (s *Server) login(role string) http.HandlerFunc {
 		password := r.PostForm.Get("password")
 		valid := s.verifyAccountPassword(name, password, hash)
 		if !valid || user.Role != role {
+			// A disconnected client must not erase a completed failed check.
+			settleCtx, settleCancel := context.WithTimeout(context.Background(), 2*time.Second)
+			err = s.config.Store.FinishLogin(settleCtx, key, lease, false, time.Now())
+			settleCancel()
+			if err != nil {
+				s.dbError(w, r, store.User{}, err)
+				return
+			}
+			finished = true
 			d.Error = "账号或密码错误，请确认使用对应的登录入口。"
 			s.view(w, r, "login", d, http.StatusUnauthorized)
 			return
@@ -166,6 +199,11 @@ func (s *Server) login(role string) http.HandlerFunc {
 			s.dbError(w, r, store.User{}, err)
 			return
 		}
+		if err = s.config.Store.FinishLogin(r.Context(), key, lease, true, time.Now()); err != nil {
+			s.dbError(w, r, store.User{}, err)
+			return
+		}
+		finished = true
 		s.cookies.Set(w, "session", token, int(lifetime.Seconds()))
 		s.cookies.Set(w, "csrf", auth.Token(), int(lifetime.Seconds()))
 		http.Redirect(w, r, firstTarget(d.ReturnTo, home(role)), http.StatusSeeOther)
