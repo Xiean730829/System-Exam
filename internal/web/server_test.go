@@ -226,6 +226,42 @@ func TestPrivateEnrollmentFlow(t *testing.T) {
 	if r = req(teacher, ticket, nil); r.status != 403 {
 		t.Fatalf("教师可进入学生凭证页: %d", r.status)
 	}
+	// Contest discovery is read-only for visitors outside the student's own scope.
+	if got := req(teacher, contestsPath, nil); got.status != 403 {
+		t.Fatal("teacher entered student discovery")
+	}
+	if got := req(student, contestsPath+"/interests", url.Values{"keywords": {"蓝桥杯"}}); got.status != 403 {
+		t.Fatal("missing CSRF")
+	}
+	prefs := url.Values{"keywords": {"蓝桥杯，AI,AI"}, "csrf": {csrf(req(student, contestsPath, nil))}}
+	if got := req(student, contestsPath+"/interests", prefs); got.location != contestsPath+"?scope=mine" {
+		t.Fatalf("interests: %d", got.status)
+	}
+	if got := req(student, contestsPath+"?scope=mine", nil); !strings.Contains(got.body, "蓝桥杯，AI") {
+		t.Fatal("keywords not saved")
+	}
+	if got := req(other, contestsPath+"?scope=mine", nil); strings.Contains(got.body, "蓝桥杯，AI") {
+		t.Fatal("keywords leaked")
+	}
+	past := req(student, contestsPath+"?scope=past", nil)
+	// Seed notices may change over time. Take a real form from either list.
+	action := regexp.MustCompile(`action="(/student/contests/[a-f0-9]{24}/save)"`).FindStringSubmatch(past.body + req(student, contestsPath, nil).body)
+	if len(action) != 2 {
+		t.Fatal("empty curated catalog")
+	}
+	save := url.Values{"csrf": {csrf(past)}, "action": {"save"}, "back": {"url=https://outside.invalid/"}}
+	if got := req(student, action[1], save); got.location != contestsPath {
+		t.Fatal("unexpected redirect")
+	}
+	if got := req(student, contestsPath+"?scope=saved", nil); !strings.Contains(got.body, action[1]) {
+		t.Fatal("save missing")
+	}
+	if got := req(other, contestsPath+"?scope=saved", nil); strings.Contains(got.body, action[1]) {
+		t.Fatal("save leaked")
+	}
+	if got := req(student, strings.TrimSuffix(action[1], "/save")+"/notice?url=https://outside.invalid", nil); got.status != 200 || got.referrer != "no-referrer" || strings.Contains(got.body, "outside.invalid") {
+		t.Fatal("unsafe external handoff")
+	}
 	if r = req(student, "/student/external?category="+url.QueryEscape("计算机"), nil); r.status != 200 || !strings.Contains(r.body, "软考") || strings.Contains(r.body, "一级建造师") {
 		t.Fatalf("官网类别筛选无效: %d", r.status)
 	}

@@ -49,7 +49,7 @@ func (s *Server) exams(w http.ResponseWriter, r *http.Request, u store.User) {
 		return
 	}
 	regions, venues := locationOptions(options, f.Region)
-	s.view(w, r, "exams", Data{Title: "考试报名", View: "exams", User: u, Exams: out, Progress: progress, Search: f.Search, Region: f.Region, Venue: f.Venue, Month: month, Regions: regions, Venues: venues, ReturnTo: examListReturn(r.URL.RequestURI()), Open: f.Open, Page: page, Pages: pages, Count: count, Size: size, Previous: prev, Next: next, Now: now.Unix()}, 0)
+	s.view(w, r, "exams", Data{DiscoveryHint: s.discoveryHint(r, u.ID, now), Title: "考试报名", View: "exams", User: u, Exams: out, Progress: progress, Search: f.Search, Region: f.Region, Venue: f.Venue, Month: month, Regions: regions, Venues: venues, ReturnTo: examListReturn(r.URL.RequestURI()), Open: f.Open, Page: page, Pages: pages, Count: count, Size: size, Previous: prev, Next: next, Now: now.Unix()}, 0)
 }
 func examListReturn(raw string) string {
 	back := loginReturn("student", raw)

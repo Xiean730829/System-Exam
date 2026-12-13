@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/Xiean730829/System-Exam/internal/auth"
+	"github.com/Xiean730829/System-Exam/internal/contest"
 	"github.com/Xiean730829/System-Exam/internal/payment"
 	"github.com/Xiean730829/System-Exam/internal/store"
 	"github.com/Xiean730829/System-Exam/internal/urlguard"
@@ -205,13 +206,17 @@ func run(logger *slog.Logger) error {
 	if err = revokeLegacyTeacherSessions(ctx, db, *demo); err != nil {
 		return err
 	}
-	handler, err := web.New(web.Config{TOTPKey: totpEncryptionKey, Origin: origin, NotifyHost: notifyHost, Demo: *demo, TrustProxy: trustProxy, Store: db, Payments: p, Mail: mailer, Logger: logger})
+	syncContests := os.Getenv("EXAM_CONTEST_SYNC") != "0"
+	handler, err := web.New(web.Config{SyncContests: syncContests, TOTPKey: totpEncryptionKey, Origin: origin, NotifyHost: notifyHost, Demo: *demo, TrustProxy: trustProxy, Store: db, Payments: p, Mail: mailer, Logger: logger})
 	if err != nil {
 		return err
 	}
 	srv := &http.Server{Addr: address, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 12 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 40 * time.Second, MaxHeaderBytes: 32 << 10}
 	var workers sync.WaitGroup
 	workers.Go(func() { p.Run(ctx, logger) })
+	if syncContests {
+		workers.Go(func() { contest.Run(ctx, db, logger) })
+	}
 	workers.Go(func() {
 		timer := time.NewTicker(time.Hour)
 		defer timer.Stop()

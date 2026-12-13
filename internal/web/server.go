@@ -32,6 +32,7 @@ var zone = time.FixedZone("Asia/Shanghai", 8*3600)
 var studentNumber = regexp.MustCompile("^[0-9A-Za-z-]{3,24}$")
 
 type Config struct {
+	SyncContests       bool
 	limitClock         func() time.Time // Only the retry counters use this clock.
 	Origin, NotifyHost string
 	TOTPKey            []byte
@@ -57,6 +58,9 @@ type Server struct {
 	callbacks             chan struct{}
 }
 type Data struct {
+	DiscoveryHint                                                                                      string
+	Contests                                                                                           contestPage
+	Contest                                                                                            contestRow
 	MockIntents                                                                                        map[string]string
 	Access                                                                                             store.ExamAccessSummary
 	ClassSummary                                                                                       store.ClassReport
@@ -155,7 +159,7 @@ func New(c Config) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, page := range []string{"login", "totp", "register", "recovery", "exams", "exam", "mine", "pay", "scores", "external", "external-confirm", "ticket", "teacher", "grade-review", "account", "error"} {
+	for _, page := range []string{"login", "totp", "register", "recovery", "exams", "exam", "mine", "pay", "scores", "contests", "contest-detail", "external", "external-confirm", "ticket", "teacher", "grade-review", "account", "error"} {
 		t, err := base.Clone()
 		if err != nil {
 			return nil, err
@@ -201,6 +205,10 @@ func New(c Config) (http.Handler, error) {
 	mux.HandleFunc("GET /student/registrations/{id}/ticket", s.protect("student", s.admissionTicket))
 	mux.HandleFunc("GET /student/scores", s.protect("student", s.score))
 	mux.HandleFunc("POST /student/scores", s.protect("student", s.score))
+	mux.HandleFunc("POST /student/contests/interests", s.protect("student", s.interests))
+	mux.HandleFunc("GET /student/contests", s.protect("student", s.contests))
+	mux.HandleFunc("GET /student/contests/{id}/{action}", s.protect("student", s.contestAction))
+	mux.HandleFunc("POST /student/contests/{id}/save", s.protect("student", s.contestAction))
 	mux.HandleFunc("GET /student/external", s.protect("student", s.external))
 	mux.HandleFunc("GET /student/external/{exam}/{action}", s.protect("student", s.officialDestination))
 	mux.HandleFunc("GET /student/pay/{id}", s.protect("student", s.payPage))

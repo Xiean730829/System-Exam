@@ -1,5 +1,5 @@
 {{define "body"}}
-<header class="section-heading exam-heading"><div><h1>其他考试</h1><p class="note">选择类别与省份，核对对应考试的官方入口。</p></div></header>
+<header class="section-heading exam-heading"><div><h1>其他考试</h1><p class="note">选择类别与省份，核对对应考试的官方入口。</p></div><a href="/student/contests" class="btn secondary">发现竞赛</a></header>
 <form class="panel filters official-filters" method="get" action="/student/external">
  <label>考试关键词<input name="q" type="search" maxlength="30" value="{{.Search}}" placeholder="如 CET、软考"></label>
  <label>考试类别<select name="category"><option value="">全部类别</option>{{range (categories)}}<option {{if eq . $.State}}selected{{end}}>{{.}}</option>{{end}}</select></label>

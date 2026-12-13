@@ -37,7 +37,7 @@ func loginReturn(role, raw string) string {
 	case "student":
 		if len(parts) == 2 && parts[0] == "student" {
 			switch parts[1] {
-			case "exams", "registrations", "scores", "external":
+			case "exams", "registrations", "scores", "external", "contests":
 				allowed = true
 			}
 		} else if len(parts) == 3 && parts[0] == "student" && parts[2] != "" {
@@ -64,6 +64,8 @@ func loginReturn(role, raw string) string {
 		fields = []string{"region", "venue", "month", "q", "page", "size", "all"}
 	case "/student/scores":
 		fields = []string{"exam"}
+	case "/student/contests":
+		fields = []string{"category", "scope", "q", "page"}
 	case "/student/external":
 		fields = []string{"category", "region", "q"}
 	case "/teacher/exams":

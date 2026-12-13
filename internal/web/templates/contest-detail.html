@@ -1,0 +1,25 @@
+{{define "body"}}{{$c:=.Contest}}
+<header class="section-heading"><h1>赛事详情</h1><a href="{{.ReturnTo}}" class="btn secondary">返回赛事列表</a></header>
+<section class="exam-confirm-layout">
+ <div class="panel exam-detail">
+  <div class="exam-banner exam-themed theme-ncre">{{template "exam-emblem"}}<h2>{{$c.Title}}</h2></div>
+  <div class="pad transfer-panel">
+   <dl><dt>信息来源</dt><dd>{{$c.SourceName}}{{if $c.Reviewed}} · 赛道信息核对于 2026-12-13{{end}}</dd>
+   {{if $c.Published}}<dt>公告日期</dt><dd>{{$c.Published}}</dd>{{end}}
+   {{if $c.Start}}<dt>开赛时间</dt><dd>{{fullDate $c.Start}}（北京时间）</dd>
+   {{else if $c.Deadline}}<dt>报名截止</dt><dd>{{$c.Deadline}}{{if $c.DateOnly}}（具体时刻请查原文）{{else}}（北京时间）{{end}}</dd>{{end}}
+   <dt>当前提示</dt><dd>{{$c.Label}}{{if $c.Changed}} · 信息较关注时有变，请核对{{end}}</dd></dl>
+   <p>{{$c.Note}}</p>
+   <div class="actions secondary-actions">
+    {{if $c.Calendar}}<a href="/student/contests/{{$c.ID}}/calendar" class="btn secondary">导出日历</a>{{end}}
+    {{if $c.Changed}}<form method="post" action="/student/contests/{{$c.ID}}/save"><input type="hidden" name="csrf" value="{{.CSRF}}"><button name="action" value="save" class="btn secondary">更新关注记录</button></form>{{end}}
+   </div>
+   {{if $c.Calendar}}<p class="note">下载后导入日历。{{if $c.Start}}设有开赛前 1 小时提醒。{{else if not $c.DateOnly}}设有截止前 1 天提醒。{{end}}时间变更后需重新导入。</p>{{end}}
+  </div>
+ </div>
+ <aside class="panel confirm-card transfer-panel"><h2>核对站外地址</h2><p class="note">请在目标网站核实资格、报名与费用。关注赛事不会自动报名，本站不会代交个人资料。</p>
+ <dl><dt>域名</dt><dd>{{.DestinationHost}}</dd><dt>地址</dt><dd class="transfer-url">{{.Destination}}</dd></dl>
+ <div class="actions"><a class="btn" href="{{.Destination}}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">{{.DestinationLabel}} ↗</a>
+ {{if $c.CanSign}}{{if eq .Destination $c.URL}}<a class="btn secondary" href="/student/contests/{{$c.ID}}/signup?back={{.Contests.Back}}">核对报名入口</a>{{else}}<a class="btn secondary" href="/student/contests/{{$c.ID}}/notice?back={{.Contests.Back}}">查看校内通知</a>{{end}}{{end}}</div>
+ </aside>
+</section>{{end}}

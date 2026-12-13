@@ -161,3 +161,15 @@ CREATE TABLE IF NOT EXISTS mock_intents (
  digest TEXT PRIMARY KEY, expires_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS mock_intents_expiry ON mock_intents(expires_at);
+CREATE TABLE IF NOT EXISTS contest_cache (
+ source TEXT PRIMARY KEY, body TEXT NOT NULL, synced_at INTEGER NOT NULL,
+ attempted_at INTEGER NOT NULL, failed INTEGER NOT NULL CHECK(failed IN (0,1))
+);
+CREATE TABLE IF NOT EXISTS saved_contests (
+ student_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(student_id,id)
+);
+CREATE TABLE IF NOT EXISTS contest_interests (
+ student_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+ keywords TEXT NOT NULL
+);
