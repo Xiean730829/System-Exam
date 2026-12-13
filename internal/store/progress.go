@@ -8,6 +8,7 @@ import (
 type ExamProgress struct {
 	Registration, OrderID, State string
 	Expires                      int64
+	Review                       bool
 }
 
 // ExamProgresses returns the caller's registrations for only the displayed exams.
@@ -22,7 +23,7 @@ func (s *Store) ExamProgresses(ctx context.Context, student int64, exams []Exam)
 		args = append(args, exam.ID)
 	}
 	placeholders := strings.Repeat("?,", len(exams)-1) + "?"
-	rows, err := s.QueryContext(ctx, `SELECT r.exam_id,r.id,r.state,COALESCE(o.id,''),COALESCE(o.expires_at,0)
+	rows, err := s.QueryContext(ctx, `SELECT r.exam_id,r.id,r.state,COALESCE(o.id,''),COALESCE(o.expires_at,0),COALESCE(o.provider='wechat' AND o.gateway_started=1 AND o.code_url IS NULL,0)
 		FROM registrations r LEFT JOIN orders o ON o.registration_id=r.id AND o.state IN ('pending','paid')
 		WHERE r.student_id=? AND r.exam_id IN (`+placeholders+`)`, args...)
 	if err != nil {
@@ -32,7 +33,7 @@ func (s *Store) ExamProgresses(ctx context.Context, student int64, exams []Exam)
 	for rows.Next() {
 		var id string
 		var item ExamProgress
-		if err = rows.Scan(&id, &item.Registration, &item.State, &item.OrderID, &item.Expires); err != nil {
+		if err = rows.Scan(&id, &item.Registration, &item.State, &item.OrderID, &item.Expires, &item.Review); err != nil {
 			return nil, err
 		}
 		progress[id] = item

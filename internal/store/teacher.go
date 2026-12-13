@@ -43,7 +43,7 @@ func (s *Store) Entries(ctx context.Context, teacher int64, exam string, f Entry
 	if err := s.QueryRowContext(ctx, "SELECT count(*)"+from, args...).Scan(&count); err != nil {
 		return nil, 0, err
 	}
-	rows, err := s.QueryContext(ctx, "SELECT r.id,u.student_no,u.name,r.state,e.fee_cents,g.score,"+gradeRevision+from+" ORDER BY r.created_at,r.id LIMIT ? OFFSET ?", append(args, f.Limit, f.Offset)...)
+	rows, err := s.QueryContext(ctx, "SELECT r.id,u.student_no,u.name,r.state,0,g.score,"+gradeRevision+from+" ORDER BY r.created_at,r.id LIMIT ? OFFSET ?", append(args, f.Limit, f.Offset)...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -200,7 +200,7 @@ func scanClassEntries(rows *sql.Rows) ([]ClassEntry, error) {
 	return out, rows.Err()
 }
 func (s *Store) ClassReports(ctx context.Context, teacher, class int64, exam string) ([]ClassReport, error) {
-	rows, err := s.QueryContext(ctx, "SELECT c.id,c.name,COUNT(m.student_no),COUNT(r.id),COUNT(CASE WHEN r.state='pending' THEN 1 END),COUNT(CASE WHEN r.state='confirmed' THEN 1 END),COALESCE(SUM(o.fee_cents),0) FROM classes c JOIN verified_classes v ON v.class_id=c.id JOIN exams e ON e.id=? AND e.teacher_id=c.teacher_id LEFT JOIN exam_class_scope sc ON sc.exam_id=e.id LEFT JOIN class_members m ON m.class_id=c.id LEFT JOIN users u ON u.student_no=m.student_no LEFT JOIN registrations r ON r.student_id=u.id AND r.exam_id=e.id AND r.state IN ('pending','confirmed') LEFT JOIN orders o ON o.registration_id=r.id AND o.state='paid' WHERE "+teacherExamAccess+" AND "+activeClassTerm+" AND (sc.class_id IS NULL OR sc.class_id=c.id) AND (?=0 OR c.id=?) GROUP BY c.id,c.name ORDER BY c.id", exam, teacher, class, class)
+	rows, err := s.QueryContext(ctx, "SELECT c.id,c.name,COUNT(m.student_no),COUNT(r.id),COUNT(CASE WHEN r.state='pending' THEN 1 END),COUNT(CASE WHEN r.state='confirmed' THEN 1 END),0 FROM classes c JOIN verified_classes v ON v.class_id=c.id JOIN exams e ON e.id=? AND e.teacher_id=c.teacher_id LEFT JOIN exam_class_scope sc ON sc.exam_id=e.id LEFT JOIN class_members m ON m.class_id=c.id LEFT JOIN users u ON u.student_no=m.student_no LEFT JOIN registrations r ON r.student_id=u.id AND r.exam_id=e.id AND r.state IN ('pending','confirmed') WHERE "+teacherExamAccess+" AND "+activeClassTerm+" AND (sc.class_id IS NULL OR sc.class_id=c.id) AND (?=0 OR c.id=?) GROUP BY c.id,c.name ORDER BY c.id", exam, teacher, class, class)
 	if err != nil {
 		return nil, err
 	}

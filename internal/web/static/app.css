@@ -304,3 +304,70 @@ tbody tr:last-child td { border-bottom: 0; }
 .release-seat p { margin-block: 6px 8px; }
 
 .screen-reader { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* 校园考务视觉：保留清晰的表单层次和紧凑的首屏列表。 */
+:root { --text:#102c47; --muted:#526980; --line:#d6e0e8; --blue:#1457bb; --blue-dark:#104581; --page:#eef3f7; }
+body { background:radial-gradient(ellipse at 90% 0%,#ddede8,transparent 53%),linear-gradient(140deg,#e6eef8,#f3f6f8 64%); min-height:100vh; }
+.top { background:#fff; }
+.brand-mark { background:#1457bb; }
+.panel { border-color:#d6e0e8; box-shadow:0 4px 12px #17375408; }
+.btn { border-radius:8px; }
+.auth-layout { width:min(920px,calc(100vw - 48px)); min-height:440px; grid-template-columns:1fr 1fr; }
+.auth-cover { align-items:flex-start; background:linear-gradient(135deg,#0e335b,#28799a); }
+.auth-cover::before { inset:0; width:auto; aspect-ratio:auto; border:0; border-radius:0; transform:none; box-shadow:none; background:url('/static/campus.svg') center bottom / cover no-repeat; }
+.auth-cover::after { display:none; }
+.auth-cover h1 { font-family:Georgia,"Songti SC",serif; font-size:36px; text-shadow:0 1px 7px #0e335b80; }
+.auth-pane { padding:36px 48px; }
+.auth-form { gap:15px; }
+.auth-form input,.auth-form > .auth-submit { min-height:44px; }
+.exam-heading { min-height:0; padding:0; border:0; border-radius:0; color:var(--text); background:none; }
+.exam-heading::before { display:none; }
+.exam-heading p { color:var(--muted); }
+.exam-row.exam-themed { background:#fff; }
+.exam-row.exam-themed:hover { background:#f3f7fc; }
+.exam-row .exam-watermark { display:none; }
+.exam-grid { grid-template-columns:91px minmax(0,2.22fr) minmax(122px,1fr) minmax(60px,.52fr) minmax(80px,.65fr) 92px; }
+.exam-row { height:62px; }
+.exam-date strong { font-size:21px; }
+.exam-filters { padding:14px; }
+.ticket-paper { max-width:1000px; display:grid; grid-template-columns:minmax(0,1fr) 220px; overflow:hidden; }
+.ticket-main { min-width:0; }
+.ticket-paper .exam-banner { background:linear-gradient(120deg,#102c47,#14528a); color:white; min-height:105px; }
+.ticket-paper .exam-banner .exam-watermark { opacity:.2; }
+.ticket-paper .pad { padding:22px 26px; }
+.ticket-paper dl { background:#fff; padding:0; gap:12px 20px; }
+.ticket-stub { border-left:2px dashed #9ab4cb; background:#edf5ff; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; padding:24px; color:#154681; }
+.ticket-stub span { color:#526980; }
+.ticket-stub strong { font-size:30px; margin:8px 0; }
+.ticket-stub b { font-size:26px; overflow-wrap:anywhere; }
+.ticket-stub hr { width:80%; border:0; border-top:1px dashed #a5bed4; margin:24px 0; }
+.score-result { display:grid; grid-template-columns:minmax(0,1fr) 280px; overflow:hidden; }
+.score-info { padding:24px; min-width:0; }
+.score-info h2 { margin-bottom:15px; }
+.score-info dl { margin:0; }
+.score-hero { display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:210px; background:linear-gradient(120deg,#102c47,#14528a); color:#d4e9f5; }
+.score-hero strong { font-size:76px; line-height:1.1; color:#fff; }
+@media (max-width:680px) {
+ .auth-layout { width:min(420px,calc(100vw - 24px)); grid-template-columns:1fr; }
+ .auth-cover { min-height:150px; padding:20px; }
+ .auth-cover::before { background-position:center 60%; }
+ .auth-cover h1 { font-size:25px; }
+ .auth-pane { padding:20px; }
+ .exam-grid.exam-row { grid-template-columns:70px minmax(0,1fr) auto; }
+ .exam-row { height:73px; }
+ .ticket-paper { grid-template-columns:1fr; }
+ .ticket-stub { border-left:0; border-top:2px dashed #9ab4cb; flex-direction:row; flex-wrap:wrap; gap:8px 14px; justify-content:space-around; padding:16px; }
+ .ticket-stub strong { font-size:22px; margin:0; }
+ .ticket-stub b { font-size:22px; }
+ .ticket-stub hr { display:none; }
+ .score-result { grid-template-columns:1fr; }
+ .score-hero { min-height:150px; }
+}
+@media print {
+ body:has(.ticket-paper) { background:#fff; }
+ .ticket-paper { color:#000; border:1px solid #555; }
+ .ticket-paper .exam-banner { background:#fff !important; color:#000; border-bottom:1px solid #777; }
+ .ticket-paper .exam-icon,.ticket-paper .exam-watermark { display:none; }
+ .ticket-stub { background:#fff; color:#000; border-color:#555; }
+ .ticket-stub span { color:#333; }
+}

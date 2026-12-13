@@ -127,6 +127,9 @@ if (form) {
 const checkout = document.querySelector("[data-payment-status]");
 if (checkout) {
   const network = checkout.querySelector("[data-payment-network]");
+  const code = checkout.querySelector("[data-payment-code]");
+  function hideCode() { if (code) code.hidden = true; }
+  if (!navigator.onLine) { hideCode(); network.hidden = false; }
   const statusURL = new URL(checkout.dataset.paymentStatus, location.origin);
   let timer;
   let running = false;
@@ -155,16 +158,23 @@ if (checkout) {
         return;
       }
       if (!response.ok || returned.href !== statusURL.href) throw new Error("无法查看订单状态");
-      const {state} = await response.json();
+      const {state, expired} = await response.json();
+      if (typeof expired !== "boolean") throw new Error("无法识别订单状态");
+      if (expired && checkout.dataset.paymentExpired !== "true") {
+        finished = true;
+        location.reload();
+        return;
+      }
       if (state === "paid" || state === "closed") {
         finished = true;
         location.reload();
       } else if (state !== "pending") {
         throw new Error("无法识别订单状态");
       }
-      network.hidden = true;
+      network.hidden = !!code && code.hidden ? false : true;
       delay = 3000;
     } catch {
+      hideCode();
       network.hidden = false;
       delay = Math.min(delay * 2, 30000);
     } finally {
@@ -175,7 +185,7 @@ if (checkout) {
   }
 
   function resume() {
-    if (!navigator.onLine) network.hidden = false;
+    if (!navigator.onLine) { hideCode(); network.hidden = false; }
     schedule(0);
   }
   window.addEventListener("online", resume);

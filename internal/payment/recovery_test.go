@@ -228,3 +228,68 @@ func TestPaymentConflictsDoNotCredit(t *testing.T) {
 		t.Fatalf("入账结果: %+v %v", report, err)
 	}
 }
+
+func TestPrepayTimeoutRequiresReview(t *testing.T) {
+	ctx := context.Background()
+	db, _, _, orders := testCheckout(t)
+	order := orders[0]
+	calls := 0
+	gateway := simulatedGateway{
+		prepay: func(context.Context, store.Order) (string, error) { calls++; return "", context.DeadlineExceeded },
+		query: func(context.Context, string) (string, store.Receipt, error) {
+			return "USERPAYING", store.Receipt{}, nil
+		},
+	}
+	service := &Service{Store: db, Gateway: gateway, Mode: "wechat", MaxCents: 3000}
+	if err := service.Open(ctx, order, time.Now()); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("首次请求: %v", err)
+	}
+	if err := service.Open(ctx, order, time.Now()); !errors.Is(err, ErrReview) {
+		t.Fatalf("重试应先核对: %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("重复发起付款: %d", calls)
+	}
+	current, err := db.Order(ctx, order.StudentID, order.ID)
+	if err != nil || !current.Started {
+		t.Fatalf("核对状态未保留: %+v %v", current, err)
+	}
+	if err = service.Sync(ctx, current); !errors.Is(err, ErrReview) {
+		t.Fatalf("处理中应继续核对: %v", err)
+	}
+}
+
+func TestQueryMismatchRecordsActivity(t *testing.T) {
+	ctx := context.Background()
+	db, _, _, orders := testCheckout(t)
+	order := orders[0]
+	if err := db.MarkStarted(ctx, order.ID, order.StudentID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	current, err := db.Order(ctx, order.StudentID, order.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gateway := simulatedGateway{query: func(context.Context, string) (string, store.Receipt, error) {
+		return "SUCCESS", store.Receipt{OrderID: "wrong"}, nil
+	}}
+	service := &Service{Store: db, Gateway: gateway, Mode: "wechat", MaxCents: 3000}
+	if err = service.Sync(ctx, current); !errors.Is(err, store.ErrPaymentMismatch) {
+		t.Fatalf("未拒绝差异: %v", err)
+	}
+	current, err = db.Order(ctx, order.StudentID, order.ID)
+	if err != nil || current.LastChecked == 0 || current.State != "pending" {
+		t.Fatalf("查询时间或状态错误: %+v %v", current, err)
+	}
+	var count int
+	if err = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM payment_discrepancies WHERE order_id=? AND source='query'", order.ID).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("差异未记录: %d %v", count, err)
+	}
+	if err = db.Close(ctx, order.ID); err != nil {
+		t.Fatal(err)
+	}
+	current, err = db.Order(ctx, order.StudentID, order.ID)
+	if err != nil || current.ClosedAt == 0 {
+		t.Fatalf("关闭时间未记录: %+v %v", current, err)
+	}
+}

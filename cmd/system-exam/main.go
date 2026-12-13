@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -50,6 +51,8 @@ func run(logger *slog.Logger) error {
 	backupDir := flag.String("backup-dir", "", "将已存在的数据库备份到指定目录")
 	checkDB := flag.Bool("check-db", false, "检查 EXAM_DB 的 SQLite 完整性和外键")
 	resetUser := flag.String("reset-user", "", "用 EXAM_NEW_PASSWORD 重置已存在的账号密码")
+	totpGenerate := flag.Bool("totp-generate", false, "生成教师动态口令绑定密钥")
+	totpBind := flag.String("totp-bind", "", "为教师绑定动态口令")
 	reviewPayments := flag.Bool("payment-review", false, "列出待人工排查的微信订单")
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -65,7 +68,7 @@ func run(logger *slog.Logger) error {
 		return errors.New("演示初始化只适用于模拟模式")
 	}
 	var actions int
-	for _, selected := range []bool{*demo, *create != "", *backupDir != "", *checkDB, *resetUser != "", *reviewPayments} {
+	for _, selected := range []bool{*demo, *create != "", *backupDir != "", *checkDB, *resetUser != "", *reviewPayments, *totpGenerate, *totpBind != ""} {
 		if selected {
 			actions++
 		}
@@ -74,6 +77,17 @@ func run(logger *slog.Logger) error {
 		return errors.New("启动参数中的演示、建号与维护操作请分别执行")
 	}
 	database := env("EXAM_DB", "data/"+mode+".db")
+	if *totpGenerate {
+		secret, err := auth.NewTOTPSecret()
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(os.Stdout, secret)
+		return nil
+	}
+	if *totpBind != "" {
+		return bindTOTP(ctx, database, mode, *totpBind)
+	}
 	if *backupDir != "" || *checkDB || *resetUser != "" || *reviewPayments {
 		return maintain(ctx, logger, database, mode, *backupDir, *checkDB, *resetUser, *reviewPayments)
 	}
@@ -174,7 +188,14 @@ func run(logger *slog.Logger) error {
 			return err
 		}
 	}
-	handler, err := web.New(web.Config{Origin: origin, NotifyHost: notifyHost, Demo: *demo, TrustProxy: trustProxy, Store: db, Payments: p, Mail: mailer, Logger: logger})
+	var totpEncryptionKey []byte
+	if !*demo || os.Getenv("EXAM_TOTP_KEY_FILE") != "" {
+		totpEncryptionKey, err = totpKey()
+		if err != nil {
+			return err
+		}
+	}
+	handler, err := web.New(web.Config{TOTPKey: totpEncryptionKey, Origin: origin, NotifyHost: notifyHost, Demo: *demo, TrustProxy: trustProxy, Store: db, Payments: p, Mail: mailer, Logger: logger})
 	if err != nil {
 		return err
 	}

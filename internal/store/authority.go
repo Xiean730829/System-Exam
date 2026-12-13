@@ -22,6 +22,9 @@ const activeExam = `EXISTS (SELECT 1 FROM exam_grants g JOIN teaching_terms t ON
    OR (t.duty='lead' AND EXISTS (SELECT 1 FROM exam_class_scope sc JOIN verified_classes v ON v.class_id=sc.class_id
        JOIN classes c ON c.id=sc.class_id WHERE sc.exam_id=e.id AND c.id=t.class_id AND c.teacher_id=t.teacher_id))))`
 
+// ActiveExamCondition evaluates the current owner grant using exam alias e.
+const ActiveExamCondition = activeExam
+
 const activeClassTerm = `EXISTS (SELECT 1 FROM teaching_terms t WHERE t.teacher_id=c.teacher_id AND t.class_id=c.id AND t.duty='lead' AND t.revoked_at IS NULL AND t.starts_at<=unixepoch() AND (t.ends_at IS NULL OR t.ends_at>unixepoch()))`
 
 const teacherExamAccess = "e.teacher_id=? AND " + activeExam
@@ -182,7 +185,7 @@ func (s *Store) HandoffExam(ctx context.Context, exam, username, reference strin
 
 // grantExamOwner binds the responsibility to the currently active assignment.
 func grantExamOwner(ctx context.Context, tx *sql.Tx, exam string, teacher int64, now time.Time) error {
-	if _, err := tx.ExecContext(ctx, `UPDATE exam_grants SET revoked_at=? WHERE exam_id=? AND action='owner' AND revoked_at IS NULL`, now.Unix(), exam); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE exam_grants SET revoked_at=? WHERE exam_id=? AND action IN ('owner','export_roster','export_grades') AND revoked_at IS NULL`, now.Unix(), exam); err != nil {
 		return err
 	}
 	result, err := tx.ExecContext(ctx, `INSERT INTO exam_grants(exam_id,term_id,action,starts_at,revoked_at)
@@ -192,4 +195,58 @@ func grantExamOwner(ctx context.Context, tx *sql.Tx, exam string, teacher int64,
         OR (t.duty='lead' AND t.class_id=(SELECT class_id FROM exam_class_scope WHERE exam_id=e.id)))
         ON CONFLICT(exam_id,term_id,action) DO UPDATE SET starts_at=excluded.starts_at, revoked_at=NULL`, now.Unix(), exam, teacher, now.Unix(), now.Unix())
 	return requireChange(result, err)
+}
+
+// SetExamExportAuthority grants an export action to the current owner's active term.
+// A new appointment never inherits an old grant.
+func (s *Store) SetExamExportAuthority(ctx context.Context, exam, username, action, reference string, grant bool, now time.Time) error {
+	if action != "export_roster" && action != "export_grades" {
+		return errors.New("无效的导出职责")
+	}
+	return s.Transaction(ctx, func(tx *sql.Tx) error {
+		id, err := teacherID(ctx, tx, username)
+		if err != nil {
+			return err
+		}
+		var term int64
+		err = tx.QueryRowContext(ctx, `SELECT g.term_id FROM exam_grants g JOIN teaching_terms t ON t.id=g.term_id JOIN exams e ON e.id=g.exam_id
+   WHERE e.id=? AND e.teacher_id=? AND g.action='owner' AND g.revoked_at IS NULL AND t.teacher_id=?
+   AND t.revoked_at IS NULL AND t.starts_at<=? AND (t.ends_at IS NULL OR t.ends_at>?)
+   AND g.starts_at<=? AND (g.ends_at IS NULL OR g.ends_at>?) AND `+activeExam, exam, id, id, now.Unix(), now.Unix(), now.Unix(), now.Unix()).Scan(&term)
+		if err != nil {
+			return err
+		}
+		if grant {
+			_, err = tx.ExecContext(ctx, `INSERT INTO exam_grants(exam_id,term_id,action,starts_at,revoked_at) VALUES(?,?,?,?,NULL)
+    ON CONFLICT(exam_id,term_id,action) DO UPDATE SET starts_at=excluded.starts_at,ends_at=NULL,revoked_at=NULL`, exam, term, action, now.Unix())
+		} else {
+			var result sql.Result
+			result, err = tx.ExecContext(ctx, `UPDATE exam_grants SET revoked_at=? WHERE exam_id=? AND term_id=? AND action=? AND revoked_at IS NULL`, now.Unix(), exam, term, action)
+			if err == nil {
+				err = requireChange(result, nil)
+			}
+		}
+		if err != nil {
+			return err
+		}
+		verb := "exam_" + action + "_revoked"
+		if grant {
+			verb = "exam_" + action + "_granted"
+		}
+		return authorityEvent(ctx, tx, verb, exam, reference, 0, id, now)
+	})
+}
+
+// ExamExportAllowed rechecks both the current owner assignment and the separate export grant.
+func (s *Store) ExamExportAllowed(ctx context.Context, teacher int64, exam, action string) (bool, error) {
+	if action != "export_roster" && action != "export_grades" {
+		return false, nil
+	}
+	var allowed bool
+	err := s.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM exams e JOIN exam_grants x ON x.exam_id=e.id
+ JOIN teaching_terms t ON t.id=x.term_id WHERE e.id=? AND `+teacherExamAccess+`
+ AND x.action=? AND x.revoked_at IS NULL AND x.starts_at<=unixepoch() AND (x.ends_at IS NULL OR x.ends_at>unixepoch())
+ AND t.teacher_id=e.teacher_id AND t.revoked_at IS NULL AND t.starts_at<=unixepoch() AND (t.ends_at IS NULL OR t.ends_at>unixepoch())
+ AND EXISTS (SELECT 1 FROM exam_grants owner WHERE owner.exam_id=e.id AND owner.term_id=t.id AND owner.action='owner' AND owner.revoked_at IS NULL AND owner.starts_at<=unixepoch() AND (owner.ends_at IS NULL OR owner.ends_at>unixepoch())))`, exam, teacher, action).Scan(&allowed)
+	return allowed, err
 }

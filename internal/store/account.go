@@ -16,6 +16,9 @@ func (s *Store) ChangePassword(ctx context.Context, user int64, oldHash, newHash
 }
 
 func revokeAccountAccess(ctx context.Context, tx *sql.Tx, user int64) error {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM teacher_challenges WHERE user_id=?", user); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM reset_tokens WHERE user_id=?", user); err != nil {
 		return err
 	}

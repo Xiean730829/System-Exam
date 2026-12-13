@@ -32,6 +32,7 @@ var studentNumber = regexp.MustCompile("^[0-9A-Za-z-]{3,24}$")
 
 type Config struct {
 	Origin, NotifyHost string
+	TOTPKey            []byte
 	Demo, TrustProxy   bool
 	Store              *store.Store
 	Payments           *payment.Service
@@ -141,7 +142,7 @@ func New(c Config) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, page := range []string{"login", "register", "recovery", "exams", "exam", "mine", "pay", "scores", "external", "external-confirm", "ticket", "teacher", "grade-review", "account", "error"} {
+	for _, page := range []string{"login", "totp", "register", "recovery", "exams", "exam", "mine", "pay", "scores", "external", "external-confirm", "ticket", "teacher", "grade-review", "account", "error"} {
 		t, err := base.Clone()
 		if err != nil {
 			return nil, err
@@ -167,6 +168,8 @@ func New(c Config) (http.Handler, error) {
 	mux.HandleFunc("POST /login", s.login("student"))
 	mux.HandleFunc("GET /teacher/login", s.loginPage("teacher"))
 	mux.HandleFunc("POST /teacher/login", s.login("teacher"))
+	mux.HandleFunc("GET /teacher/totp", s.totpPage)
+	mux.HandleFunc("POST /teacher/totp", s.totpLogin)
 	mux.HandleFunc("GET /register", s.registerPage)
 	mux.HandleFunc("POST /register/code", s.sendRegistrationCode)
 	mux.HandleFunc("POST /register", s.register)

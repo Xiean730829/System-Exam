@@ -187,6 +187,43 @@ func (s *Server) login(role string) http.HandlerFunc {
 			s.view(w, r, "login", d, http.StatusUnauthorized)
 			return
 		}
+		if role == "teacher" {
+			_, factorErr := s.config.Store.TOTPSecret(r.Context(), user.ID)
+			if factorErr != nil && !errors.Is(factorErr, sql.ErrNoRows) {
+				s.dbError(w, r, store.User{}, factorErr)
+				return
+			}
+			if factorErr == nil {
+				if len(s.config.TOTPKey) != 32 {
+					s.fail(w, r, store.User{}, http.StatusServiceUnavailable, "动态口令暂不可用。")
+					return
+				}
+				challenge := auth.Token()
+				if err = s.config.Store.NewTOTPChallenge(r.Context(), user.ID, user.Password, auth.TokenHash(challenge), d.ReturnTo, time.Now()); err != nil {
+					s.dbError(w, r, store.User{}, err)
+					return
+				}
+				if err = s.config.Store.FinishLogin(r.Context(), key, lease, true, time.Now()); err != nil {
+					s.dbError(w, r, store.User{}, err)
+					return
+				}
+				finished = true
+				if old := s.cookies.Read(r, "session"); old != "" {
+					if err = s.config.Store.DeleteSession(r.Context(), auth.TokenHash(old)); err != nil {
+						s.dbError(w, r, store.User{}, err)
+						return
+					}
+				}
+				s.cookies.Set(w, "session", "", -1)
+				s.cookies.Set(w, "totp", challenge, 120)
+				http.Redirect(w, r, "/teacher/totp", http.StatusSeeOther)
+				return
+			}
+			if !s.config.Demo {
+				s.fail(w, r, store.User{}, http.StatusForbidden, "教师账号尚未绑定动态口令，请联系管理员。")
+				return
+			}
+		}
 		lifetime := auth.SessionLifetime
 		if role == "teacher" {
 			lifetime = 2 * time.Hour

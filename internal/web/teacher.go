@@ -162,12 +162,19 @@ func (s *Server) teacherEntries(w http.ResponseWriter, r *http.Request, u store.
 		return
 	}
 	if q.Get("export") == "csv" {
+		action := "export_roster"
+		if grades {
+			action = "export_grades"
+		}
+		if !s.checkExamExport(w, r, u, d.ExamID, action) {
+			return
+		}
 		if count > len(rows) {
 			s.fail(w, r, u, 400, "导出范围超过 10000 条，请先缩小筛选范围。")
 			return
 		}
 		out := make([][]string, 0, len(rows))
-		headers := []string{"场次", "报名编号", "学号", "姓名", "状态", "订单金额（分）"}
+		headers := []string{"场次", "报名编号", "学号", "姓名", "状态"}
 		if grades {
 			headers = []string{"场次", "报名编号", "学号", "姓名", "成绩", "发布状态"}
 		}
@@ -183,8 +190,11 @@ func (s *Server) teacherEntries(w http.ResponseWriter, r *http.Request, u store.
 				}
 				out = append(out, []string{d.ExamID, row.ID, row.StudentNo, row.Name, score, status})
 			} else {
-				out = append(out, []string{d.ExamID, row.ID, row.StudentNo, row.Name, registrationStatus(row.State), strconv.Itoa(row.Fee)})
+				out = append(out, []string{d.ExamID, row.ID, row.StudentNo, row.Name, registrationStatus(row.State)})
 			}
+		}
+		if !s.checkExamExport(w, r, u, d.ExamID, action) {
+			return
 		}
 		csvFile(w, "exam-"+d.ExamID+".csv", headers, out)
 		return
@@ -298,9 +308,15 @@ func (s *Server) classes(w http.ResponseWriter, r *http.Request, u store.User) {
 			return
 		}
 		if r.URL.Query().Get("export") == "csv" {
+			if !s.checkExamExport(w, r, u, d.ExamID, "export_roster") {
+				return
+			}
 			out := make([][]string, 0, len(rows))
 			for _, row := range rows {
 				out = append(out, []string{d.ClassName, d.ExamID, row.Number, row.Name, registrationStatus(row.State), row.Registration})
+			}
+			if !s.checkExamExport(w, r, u, d.ExamID, "export_roster") {
+				return
 			}
 			csvFile(w, "class-"+d.ClassID+".csv", []string{"班级", "考试场次", "学号", "姓名", "报名状态", "报名编号"}, out)
 			return
@@ -394,11 +410,17 @@ func (s *Server) statistics(w http.ResponseWriter, r *http.Request, u store.User
 		}
 		d.Reports = rows
 		if r.URL.Query().Get("export") == "csv" {
+			if !s.checkExamExport(w, r, u, d.ExamID, "export_roster") {
+				return
+			}
 			out := make([][]string, 0, len(rows))
 			for _, row := range rows {
-				out = append(out, []string{d.ExamID, row.Name, strconv.Itoa(row.Size), strconv.Itoa(row.Registered), strconv.Itoa(row.Size - row.Registered), strconv.Itoa(row.Pending), strconv.Itoa(row.Confirmed), strconv.Itoa(row.PaidCents)})
+				out = append(out, []string{d.ExamID, row.Name, strconv.Itoa(row.Size), strconv.Itoa(row.Registered), strconv.Itoa(row.Size - row.Registered), strconv.Itoa(row.Pending), strconv.Itoa(row.Confirmed)})
 			}
-			csvFile(w, "statistics-"+d.ExamID+".csv", []string{"考试场次", "班级", "名单人数", "已报名", "未报名", "待缴费", "已缴费", "收款金额（分）"}, out)
+			if !s.checkExamExport(w, r, u, d.ExamID, "export_roster") {
+				return
+			}
+			csvFile(w, "statistics-"+d.ExamID+".csv", []string{"考试场次", "班级", "名单人数", "已报名", "未报名", "待缴费", "已缴费"}, out)
 			return
 		}
 		query := r.URL.Query()
@@ -407,4 +429,17 @@ func (s *Server) statistics(w http.ResponseWriter, r *http.Request, u store.User
 		d.Export = r.URL.Path + "?" + query.Encode()
 	}
 	s.view(w, r, "teacher", d, 0)
+}
+
+func (s *Server) checkExamExport(w http.ResponseWriter, r *http.Request, u store.User, exam, action string) bool {
+	allowed, err := s.config.Store.ExamExportAllowed(r.Context(), u.ID, exam, action)
+	if err != nil {
+		s.dbError(w, r, u, err)
+		return false
+	}
+	if !allowed {
+		s.fail(w, r, u, http.StatusForbidden, "当前任期没有该场次的导出权限，请联系教务授权。")
+		return false
+	}
+	return true
 }

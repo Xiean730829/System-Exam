@@ -107,3 +107,9 @@ func (s *Store) RecordPaymentDiscrepancy(ctx context.Context, orderID, source, r
  VALUES(?,?,?,?,?) ON CONFLICT(order_id,source,reason) DO UPDATE SET last_seen=excluded.last_seen,occurrences=occurrences+1`, orderID, source, reason, now.Unix(), now.Unix())
 	return err
 }
+
+// RecordPaymentCheck records an actual attempted channel query, never a fabricated historical time.
+func (s *Store) RecordPaymentCheck(ctx context.Context, id string, now time.Time) error {
+	_, err := s.ExecContext(ctx, `INSERT INTO payment_activity(order_id,last_checked_at) VALUES(?,?) ON CONFLICT(order_id) DO UPDATE SET last_checked_at=MAX(COALESCE(last_checked_at,0),excluded.last_checked_at)`, id, now.Unix())
+	return err
+}

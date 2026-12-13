@@ -25,7 +25,7 @@ func managePermissions(ctx context.Context, logger *slog.Logger, path, mode stri
 		return errors.New("权限命令：list、assign-class、revoke-class、grant-campus、revoke-campus、handoff-exam")
 	}
 	flags := flag.NewFlagSet("permissions "+args[0], flag.ContinueOnError)
-	var teacher, name, rosterPath, exam, reference string
+	var teacher, name, rosterPath, exam, reference, action string
 	var class int64
 	switch args[0] {
 	case "assign-class":
@@ -40,6 +40,10 @@ func managePermissions(ctx context.Context, logger *slog.Logger, path, mode stri
 	case "handoff-exam":
 		flags.StringVar(&exam, "exam", "", "场次编号")
 		flags.StringVar(&teacher, "teacher", "", "接手教师登录名")
+	case "grant-export", "revoke-export":
+		flags.StringVar(&exam, "exam", "", "场次编号")
+		flags.StringVar(&teacher, "teacher", "", "负责人登录名")
+		flags.StringVar(&action, "action", "", "export_roster 或 export_grades")
 	case "list":
 	default:
 		return errors.New("未知权限命令")
@@ -95,14 +99,19 @@ func managePermissions(ctx context.Context, logger *slog.Logger, path, mode stri
 			return errors.New("请填写场次编号和有效教师登录名")
 		}
 		return db.HandoffExam(ctx, exam, teacher, reference, now)
+	case "grant-export", "revoke-export":
+		if exam == "" || len(exam) > 40 || !usernamePattern.MatchString(teacher) {
+			return errors.New("请填写场次编号和负责人登录名")
+		}
+		return db.SetExamExportAuthority(ctx, exam, teacher, action, reference, args[0] == "grant-export", now)
 	default:
 		return logPermissionSummary(ctx, logger, db)
 	}
 }
 
 func logPermissionSummary(ctx context.Context, logger *slog.Logger, db *store.Store) error {
-	rows, err := db.QueryContext(ctx, `SELECT c.id,c.name,u.username,v.class_id IS NOT NULL
-		FROM classes c JOIN users u ON u.id=c.teacher_id LEFT JOIN verified_classes v ON v.class_id=c.id ORDER BY c.id`)
+	rows, err := db.QueryContext(ctx, `SELECT c.id,c.name,u.username, EXISTS(SELECT 1 FROM verified_classes v JOIN teaching_terms t ON t.class_id=v.class_id WHERE v.class_id=c.id AND t.teacher_id=c.teacher_id AND t.duty='lead' AND t.revoked_at IS NULL AND t.starts_at<=unixepoch() AND (t.ends_at IS NULL OR t.ends_at>unixepoch()))
+        FROM classes c JOIN users u ON u.id=c.teacher_id ORDER BY c.id`)
 	if err != nil {
 		return err
 	}
@@ -122,9 +131,9 @@ func logPermissionSummary(ctx context.Context, logger *slog.Logger, db *store.St
 	if err = rows.Close(); err != nil {
 		return err
 	}
-	exams, err := db.QueryContext(ctx, `SELECT e.id,u.username,COALESCE(sc.class_id,0),a.exam_id IS NOT NULL
+	exams, err := db.QueryContext(ctx, `SELECT e.id,u.username,COALESCE(sc.class_id,0),`+store.ActiveExamCondition+`
 		FROM exams e JOIN users u ON u.id=e.teacher_id LEFT JOIN exam_class_scope sc ON sc.exam_id=e.id
-		LEFT JOIN authorized_exams a ON a.exam_id=e.id ORDER BY e.id`)
+		ORDER BY e.id`)
 	if err != nil {
 		return err
 	}
@@ -136,7 +145,7 @@ func logPermissionSummary(ctx context.Context, logger *slog.Logger, db *store.St
 		if err = exams.Scan(&id, &teacher, &class, &authorized); err != nil {
 			return err
 		}
-		logger.Info("场次权限记录", "exam_id", id, "teacher", teacher, "class_id", class, "reviewed", authorized)
+		logger.Info("场次权限记录", "exam_id", id, "teacher", teacher, "class_id", class, "active", authorized)
 	}
 	return exams.Err()
 }

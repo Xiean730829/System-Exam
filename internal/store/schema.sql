@@ -136,3 +136,17 @@ CREATE TABLE IF NOT EXISTS login_attempts (
  last_failure INTEGER NOT NULL DEFAULT 0, cooldown_until INTEGER NOT NULL DEFAULT 0,
  lease_token TEXT NOT NULL DEFAULT '', lease_until INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE TABLE IF NOT EXISTS teacher_totp (user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, secret BLOB NOT NULL, last_step INTEGER NOT NULL DEFAULT -1);
+CREATE TABLE IF NOT EXISTS teacher_challenges (token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, password_hash TEXT NOT NULL, expires_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, return_to TEXT NOT NULL DEFAULT '');
+-- Missing rows on older databases deliberately mean the time is unknown.
+CREATE TABLE IF NOT EXISTS payment_activity (
+ order_id TEXT PRIMARY KEY REFERENCES orders(id) ON DELETE CASCADE,
+ last_checked_at INTEGER, closed_at INTEGER
+);
+CREATE TRIGGER IF NOT EXISTS order_closed_activity AFTER UPDATE OF state ON orders
+WHEN OLD.state='pending' AND NEW.state='closed'
+BEGIN
+ INSERT INTO payment_activity(order_id,closed_at) VALUES(NEW.id,unixepoch())
+ ON CONFLICT(order_id) DO UPDATE SET closed_at=excluded.closed_at;
+END;

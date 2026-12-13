@@ -197,7 +197,13 @@ func TestPrivateEnrollmentFlow(t *testing.T) {
 	if r = req(teacher, "/teacher/classes?exam=EX-2601", nil); r.status != 200 || !strings.Contains(r.body, "未报名") || !strings.Contains(r.body, "导出 CSV") {
 		t.Fatalf("班级页面错误: %+v", r)
 	}
-	if r = req(teacher, "/teacher/statistics?exam=EX-2601&export=csv", nil); !strings.Contains(r.content, "text/csv") || !strings.Contains(r.body, "计科 2401 班,3,1,2,0,1,3000") {
+	if r = req(teacher, "/teacher/statistics?exam=EX-2601&export=csv", nil); r.status != 403 {
+		t.Fatalf("未授权导出应被拒绝: %d", r.status)
+	}
+	if err = db.SetExamExportAuthority(ctx, "EX-2601", "admin", "export_roster", "TEST-1", true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if r = req(teacher, "/teacher/statistics?exam=EX-2601&export=csv", nil); !strings.Contains(r.content, "text/csv") || !strings.Contains(r.body, "计科 2401 班,3,1,2,0,1") {
 		t.Fatalf("统计导出错误: %+v", r)
 	}
 	if r = req(student, "/student/scores?exam=EX-2608", nil); r.status != 200 || !strings.Contains(r.body, "92 分") {

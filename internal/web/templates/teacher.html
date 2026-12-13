@@ -20,7 +20,7 @@
 <label>考生搜索<input type="search" name="q" value="{{.Search}}" placeholder="姓名开头、学号或报名编号"></label>
 {{if eq .View "teacher-registrations"}}{{template "state-filter" .}}{{end}}
 <button class="btn">搜索</button></form>
-<div class="metrics"><div class="panel"><span>已报名</span><strong>{{.Summary.Registered}} 人</strong></div><div class="panel"><span>已缴费</span><strong>{{.Summary.Confirmed}} 人</strong></div><div class="panel"><span>{{if .MockPayment}}模拟收款{{else}}已确认收款{{end}}</span><strong>¥{{money .Summary.PaidCents}}</strong></div></div>
+<div class="metrics"><div class="panel"><span>已报名</span><strong>{{.Summary.Registered}} 人</strong></div><div class="panel"><span>已缴费</span><strong>{{.Summary.Confirmed}} 人</strong></div></div>
 <section class="panel pad">
 {{if eq .View "teacher-grades"}}
  {{if .Message}}<p class="success" role="status">{{.Message}}</p>{{end}}
@@ -30,11 +30,11 @@
  {{else}}<a class="btn {{if not .CanPublish}}secondary{{end}}" href="/teacher/grade-review?exam={{.ExamID}}">核对与发布</a>{{end}}</div></div>
  {{if and (not .Exam.Published) (gt .Outstanding 0)}}<p class="note">待录入 {{.Outstanding}} 人。</p>{{end}}{{if and (not .Exam.Published) (gt .Summary.Registered .Summary.Confirmed) (le .Exam.Ends .Now)}}<p class="note">仍有待核对的缴费订单，处理后可发布成绩。</p>{{end}}
 {{else}}<div class="panel-title"><h2>报名记录</h2><a class="btn secondary" href="/teacher/grades?exam={{.ExamID}}">查看该场成绩</a></div>{{end}}
-<div class="table-scroll"><table><thead><tr><th>考生</th><th>学号</th><th>报名编号</th><th>{{if eq .View "teacher-grades"}}成绩{{else}}缴费状态{{end}}</th><th>{{if eq .View "teacher-grades"}}操作{{else}}订单金额{{end}}</th></tr></thead><tbody>
+<div class="table-scroll"><table><thead><tr><th>考生</th><th>学号</th><th>报名编号</th><th>{{if eq .View "teacher-grades"}}成绩{{else}}缴费状态{{end}}</th>{{if eq .View "teacher-grades"}}<th>操作</th>{{end}}</tr></thead><tbody>
 {{range .Entries}}<tr><td>{{.Name}}</td><td>{{.StudentNo}}</td><td>{{.ID}}</td>
 {{if eq $.View "teacher-grades"}}<td>{{if .Score.Valid}}{{.Score.Int64}}{{else}}待录入{{end}}</td><td>
 {{if and (not $.Exam.Published) (le $.Exam.Ends $.Now)}}<form class="inline-form" method="post" action="/teacher/grades"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="exam" value="{{$.ExamID}}"><input type="hidden" name="registration" value="{{.ID}}"><input type="hidden" name="grade_revision" value="{{.GradeRevision}}"><input type="hidden" name="q" value="{{$.Search}}"><input type="hidden" name="page" value="{{$.Page}}"><input type="number" name="score" min="0" max="100" aria-label="{{.Name}}的成绩" {{if .Score.Valid}}value="{{.Score.Int64}}"{{end}} required><button class="btn secondary">保存</button></form>{{else}}—{{end}}</td>
-{{else}}<td>{{status .State}}</td><td>¥{{money .Fee}}</td>{{end}}</tr>
+{{else}}<td>{{status .State}}</td>{{end}}</tr>
 {{else}}<tr><td colspan="5">没有符合条件的记录。</td></tr>{{end}}</tbody></table></div>{{template "pager" .}}</section>
 {{else}}<section class="panel pad"><p>先创建一场考试。</p></section>{{end}}
 
@@ -57,7 +57,7 @@
 
 {{else}}
 {{if .Exams}}<form class="panel filters" method="get">{{template "teacher-exam-select" .}}<label>统计范围<select name="class"><option value="">全部班级</option>{{range .Classes}}<option value="{{.ID}}" {{if eq (printf "%d" .ID) $.ClassID}}selected{{end}}>{{.Name}}</option>{{end}}</select></label><button class="btn">查看统计</button></form>{{end}}
-<section class="panel pad"><div class="panel-title"><h2>班级汇总</h2><p class="note">已报名包含待缴费与已缴费。</p></div><div class="table-scroll"><table><thead><tr><th>班级</th><th>名单人数</th><th>已报名</th><th>未报名</th><th>待缴费</th><th>已缴费</th><th>{{if .MockPayment}}模拟收款{{else}}收款{{end}}</th></tr></thead><tbody>
-{{range .Reports}}<tr><td>{{.Name}}</td><td>{{.Size}}</td><td>{{.Registered}}</td><td>{{lenRoster .}}</td><td>{{.Pending}}</td><td>{{.Confirmed}}</td><td>¥{{money .PaidCents}}</td></tr>{{else}}<tr><td colspan="7">暂无班级统计。</td></tr>{{end}}</tbody></table></div></section>
+<section class="panel pad"><div class="panel-title"><h2>班级汇总</h2><p class="note">已报名包含待缴费与已缴费。</p></div><div class="table-scroll"><table><thead><tr><th>班级</th><th>名单人数</th><th>已报名</th><th>未报名</th><th>待缴费</th><th>已缴费</th></tr></thead><tbody>
+{{range .Reports}}<tr><td>{{.Name}}</td><td>{{.Size}}</td><td>{{.Registered}}</td><td>{{lenRoster .}}</td><td>{{.Pending}}</td><td>{{.Confirmed}}</td></tr>{{else}}<tr><td colspan="6">暂无班级统计。</td></tr>{{end}}</tbody></table></div></section>
 {{end}}
 {{end}}

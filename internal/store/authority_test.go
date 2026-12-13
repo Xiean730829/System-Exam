@@ -269,3 +269,43 @@ func TestLegacyExamNeedsReapproval(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestExportGrantFollowsAppointment(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(ctx, filepath.Join(t.TempDir(), "export.db"), "mock")
+	must(t, err)
+	defer db.DB.Close()
+	now := time.Now().Add(-time.Second)
+	must(t, db.CreateUser(ctx, User{Username: "exportteacher", Name: "教师", Email: "export@example.invalid", Role: "teacher", Password: "hash"}))
+	class, err := db.AssignClass(ctx, 0, "exportteacher", "班级", []Member{{Number: "10001", Name: "学生"}}, "REF-1", now)
+	must(t, err)
+	teacher, err := db.UserByUsername(ctx, "exportteacher")
+	must(t, err)
+	exam := Exam{ID: "EXPORT", Title: "考试", Region: "区", Venue: "地点", Room: "教室", Opens: now.Unix(), Closes: now.Add(time.Hour).Unix(), Starts: now.Add(2 * time.Hour).Unix(), Ends: now.Add(3 * time.Hour).Unix(), Capacity: 10, Fee: 100, ClassID: class}
+	must(t, db.CreateExam(ctx, teacher.ID, exam))
+	allowed, err := db.ExamExportAllowed(ctx, teacher.ID, exam.ID, "export_roster")
+	must(t, err)
+	if allowed {
+		t.Fatal("查看权限不能自动导出")
+	}
+	must(t, db.SetExamExportAuthority(ctx, exam.ID, "exportteacher", "export_roster", "REF-2", true, time.Now()))
+	allowed, err = db.ExamExportAllowed(ctx, teacher.ID, exam.ID, "export_roster")
+	must(t, err)
+	if !allowed {
+		t.Fatal("授权后应可导出")
+	}
+	allowed, err = db.ExamExportAllowed(ctx, teacher.ID, exam.ID, "export_grades")
+	must(t, err)
+	if allowed {
+		t.Fatal("名单授权不能导出成绩")
+	}
+	must(t, db.RevokeClass(ctx, class, "REF-3", time.Now()))
+	_, err = db.AssignClass(ctx, class, "exportteacher", "班级", []Member{{Number: "10001", Name: "学生"}}, "REF-4", time.Now())
+	must(t, err)
+	must(t, db.HandoffExam(ctx, exam.ID, "exportteacher", "REF-5", time.Now()))
+	allowed, err = db.ExamExportAllowed(ctx, teacher.ID, exam.ID, "export_roster")
+	must(t, err)
+	if allowed {
+		t.Fatal("新任期不能继承旧导出授权")
+	}
+}

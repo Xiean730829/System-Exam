@@ -14,6 +14,7 @@ import (
 var (
 	ErrUnavailable = errors.New("支付暂不可用")
 	ErrBusy        = errors.New("支付请求正在处理，请稍后刷新")
+	ErrReview      = errors.New("付款结果待核对")
 )
 
 type Gateway interface {
@@ -75,6 +76,9 @@ func (s *Service) Open(ctx context.Context, o store.Order, now time.Time) error 
 	if err != nil || current.State != "pending" || current.CodeURL != "" {
 		return err
 	}
+	if current.Started {
+		return ErrReview
+	}
 	// The queue is committed before contacting the gateway, even if it never answers.
 	if err = s.Store.MarkStarted(ctx, o.ID, o.StudentID, time.Now()); err != nil {
 		return err
@@ -109,12 +113,23 @@ func (s *Service) Sync(ctx context.Context, o store.Order) error {
 	if err != nil || current.State != "pending" {
 		return err
 	}
-	_, err = s.check(ctx, current, time.Now())
+	outcome, err := s.check(ctx, current, time.Now())
+	if err == nil && outcome == "processing" {
+		return ErrReview
+	}
 	return err
 }
 
 func (s *Service) check(ctx context.Context, o store.Order, now time.Time) (string, error) {
 	state, receipt, err := s.Gateway.Query(ctx, o.ID)
+	if recordErr := s.Store.RecordPaymentCheck(ctx, o.ID, time.Now()); recordErr != nil {
+		return "record_failed", recordErr
+	}
+	if errors.Is(err, store.ErrPaymentMismatch) {
+		if recordErr := s.Store.RecordPaymentDiscrepancy(ctx, o.ID, "query", "order_mismatch", time.Now()); recordErr != nil {
+			return "record_failed", recordErr
+		}
+	}
 	switch {
 	case errors.Is(err, ErrOrderMissing):
 		if now.Unix() >= o.Expires+120 && o.CodeURL == "" {
@@ -133,10 +148,16 @@ func (s *Service) check(ctx context.Context, o store.Order, now time.Time) (stri
 	switch state {
 	case "SUCCESS":
 		if receipt.OrderID != o.ID {
+			if recordErr := s.Store.RecordPaymentDiscrepancy(ctx, o.ID, "query", "order_mismatch", time.Now()); recordErr != nil {
+				return "record_failed", recordErr
+			}
 			return "mismatch", store.ErrPaymentMismatch
 		}
 		err = s.Store.Confirm(ctx, receipt)
 		if errors.Is(err, store.ErrPaymentMismatch) {
+			if recordErr := s.Store.RecordPaymentDiscrepancy(ctx, o.ID, "query", "order_mismatch", time.Now()); recordErr != nil {
+				return "record_failed", recordErr
+			}
 			return "mismatch", err
 		}
 		if err != nil {
@@ -155,7 +176,7 @@ func (s *Service) check(ctx context.Context, o store.Order, now time.Time) (stri
 		}
 		return "closed", s.Store.Close(ctx, o.ID)
 	case "USERPAYING":
-		return "waiting", nil
+		return "processing", nil
 	default:
 		return "unhandled", ErrUnavailable
 	}

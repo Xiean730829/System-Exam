@@ -179,9 +179,11 @@ func (s *Server) payStatus(w http.ResponseWriter, r *http.Request, u store.User)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(struct {
-		State string `json:"state"`
-	}{o.State})
+		State   string `json:"state"`
+		Expired bool   `json:"expired"`
+	}{o.State, o.Expires <= time.Now().Unix()})
 }
 func (s *Server) openPay(w http.ResponseWriter, r *http.Request, u store.User) {
 	o, ok := s.paymentOrder(w, r, u)
@@ -232,7 +234,10 @@ func (s *Server) syncPay(w http.ResponseWriter, r *http.Request, u store.User) {
 }
 func (s *Server) showPaymentError(w http.ResponseWriter, r *http.Request, u store.User, o store.Order, err error, message string) {
 	status := http.StatusBadGateway
-	if errors.Is(err, payment.ErrBusy) || store.IsBusy(err) {
+	if errors.Is(err, payment.ErrReview) {
+		status = http.StatusConflict
+		message = "付款结果核对中。若已扣款，请勿重复支付，请查询原订单。"
+	} else if errors.Is(err, payment.ErrBusy) || store.IsBusy(err) {
 		w.Header().Set("Retry-After", "5")
 		status = http.StatusServiceUnavailable
 		message = "这笔订单正在处理或支付请求较多，请稍后刷新查看。"
