@@ -309,3 +309,27 @@ func TestExportGrantFollowsAppointment(t *testing.T) {
 		t.Fatal("新任期不能继承旧导出授权")
 	}
 }
+
+func TestHandoffBackDoesNotRestoreExport(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(ctx, filepath.Join(t.TempDir(), "handoff.db"), "mock")
+	must(t, err)
+	defer db.DB.Close()
+	for _, name := range []string{"alice", "bob"} {
+		must(t, db.CreateUser(ctx, User{Username: name, Name: name, Email: name + "@example.invalid", Role: "teacher", Password: "hash"}))
+		must(t, db.SetCampusExamAuthority(ctx, name, "REF", true, time.Now()))
+	}
+	alice, err := db.UserByUsername(ctx, "alice")
+	must(t, err)
+	now := time.Now()
+	exam := Exam{ID: "HANDOFF", Title: "考试", Region: "区", Venue: "地点", Room: "教室", Opens: now.Unix(), Closes: now.Add(time.Hour).Unix(), Starts: now.Add(2 * time.Hour).Unix(), Ends: now.Add(3 * time.Hour).Unix(), Capacity: 10, Fee: 100}
+	must(t, db.CreateExam(ctx, alice.ID, exam))
+	must(t, db.SetExamExportAuthority(ctx, exam.ID, "alice", "export_roster", "REF", true, now))
+	must(t, db.HandoffExam(ctx, exam.ID, "bob", "REF", now))
+	must(t, db.HandoffExam(ctx, exam.ID, "alice", "REF", now))
+	allowed, err := db.ExamExportAllowed(ctx, alice.ID, exam.ID, "export_roster")
+	must(t, err)
+	if allowed {
+		t.Fatal("交接返回后不能恢复原导出权")
+	}
+}

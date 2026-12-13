@@ -371,3 +371,48 @@ body { background:radial-gradient(ellipse at 90% 0%,#ddede8,transparent 53%),lin
  .ticket-stub { background:#fff; color:#000; border-color:#555; }
  .ticket-stub span { color:#333; }
 }
+/* The artwork is a decorative layer behind the readable login title. */
+.auth-cover::before { z-index:0; }
+.auth-cover-content { z-index:1; }
+.exam-confirm-layout { display:grid; grid-template-columns:minmax(0,1.6fr) minmax(260px,1fr); gap:18px; align-items:start; max-width:1000px; }
+.confirm-card { padding:24px; }
+.confirm-card > p { margin-top:8px; }
+.confirm-price { margin:22px 0; padding:18px 0; border-block:1px solid var(--line); }
+.confirm-price span,.confirm-price strong { display:block; }
+.confirm-price span { color:var(--muted); }
+.confirm-price strong { margin-top:4px; font-size:30px; color:var(--blue-dark); }
+@media (max-width:680px) {
+ .exam-grid.exam-row { height:auto; min-height:92px; grid-template-rows:auto auto; align-items:center; gap:7px 6px; padding:9px 8px; }
+ .exam-row .fee,.exam-row .badge,.exam-row .row-action { align-self:center; }
+ .exam-row.blank { min-height:92px; }
+ .exam-confirm-layout { grid-template-columns:1fr; }
+ .confirm-card { padding:18px; }
+}
+/* Long titles and venues wrap instead of being cut off on narrow screens. */
+.exam-name h3,.exam-name p { white-space:normal; overflow:visible; text-overflow:clip; overflow-wrap:anywhere; }
+.exam-row { height:auto; min-height:62px; padding-block:7px; }
+@media (max-width:680px) { .exam-grid.exam-row { min-height:92px; padding-block:9px; } }
+
+/* 教师工作台与授权详情 */
+.teacher + main .metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.teacher + main .metrics .panel { display:flex; align-items:center; justify-content:space-between; padding:8px 15px; }
+.teacher + main .work-heading { background:linear-gradient(112deg,#102c47,#174e72); min-height:72px; }
+.roster-heading { margin-bottom:12px; flex-wrap:wrap; }
+.roster-summary { display:flex; flex-wrap:wrap; gap:6px 18px; font-size:14px; color:var(--muted); }
+.roster-summary b { color:var(--text); }
+.authority-drawer { margin:0 0 0 auto; width:min(450px,100%); height:100%; max-width:100%; max-height:100%; border:0; padding:28px; color:var(--text); box-shadow:-12px 0 40px #0b22352e; }
+.authority-drawer::backdrop { background:#09274166; }
+.authority-drawer .panel-title { border-bottom:1px solid var(--line); padding-bottom:20px; margin-bottom:24px; }
+.authority-drawer h3 { font-size:19px; margin-bottom:7px; }
+.authority-drawer dl { margin:24px 0; background:#eff5f8; padding:20px; border-radius:12px; gap:17px; }
+.authority-drawer dt { color:var(--muted); }
+.authority-drawer p { line-height:1.8; }
+[data-payment-status] [data-payment-code][hidden] { display:none; }
+section[aria-label="订单时间线"] { margin-top:16px; border-top:1px solid var(--line); padding-top:12px; }
+section[aria-label="订单时间线"] h2 { font-size:16px; }
+section[aria-label="订单时间线"] ol { color:var(--muted); padding-left:20px; margin:6px 0; font-size:14px; }
+@media (max-width:680px) {
+ .teacher + main .work-heading { flex-wrap:wrap; }
+ .teacher + main .metrics .panel { display:block; }
+ .authority-drawer { padding:20px; }
+}

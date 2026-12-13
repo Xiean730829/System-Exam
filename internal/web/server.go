@@ -31,6 +31,7 @@ var zone = time.FixedZone("Asia/Shanghai", 8*3600)
 var studentNumber = regexp.MustCompile("^[0-9A-Za-z-]{3,24}$")
 
 type Config struct {
+	limitClock         func() time.Time // Only the retry counters use this clock.
 	Origin, NotifyHost string
 	TOTPKey            []byte
 	Demo, TrustProxy   bool
@@ -54,6 +55,8 @@ type Server struct {
 	callbacks             chan struct{}
 }
 type Data struct {
+	Access                                                                                             store.ExamAccessSummary
+	ClassSummary                                                                                       store.ClassReport
 	Title, View, CSRF, Message, Error, Region, Venue, Month, Search, ExamID, ClassID, ClassName, State string
 	Previous, Next, Export                                                                             string
 	Page, Pages, Count, Size                                                                           int
@@ -90,6 +93,9 @@ type Data struct {
 type action func(http.ResponseWriter, *http.Request, store.User)
 
 func New(c Config) (http.Handler, error) {
+	if c.limitClock == nil {
+		c.limitClock = time.Now
+	}
 	parsed, err := url.Parse(c.Origin)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil ||
 		parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" {

@@ -393,7 +393,7 @@ func (s *Store) SeedDemo(ctx context.Context, studentHash, adminHash string, now
 			if err != nil {
 				return err
 			}
-			return seedAuthorizedDemo(ctx, tx, now)
+			return seedAuthorizedDemo(ctx, tx, now, false)
 		}
 		for _, u := range []User{{Username: "admin", Name: "周老师", Email: "teacher@example.invalid", Role: "teacher", Password: adminHash}, {Username: "student", Name: "林予安", Email: "student@example.invalid", Role: "student", StudentNo: "24010101", Password: studentHash}, {Username: "student2", Name: "周妍", Email: "student2@example.invalid", Role: "student", StudentNo: "24010102", Password: studentHash}} {
 			if _, err := tx.ExecContext(ctx, "INSERT INTO users(username,name,email,student_no,role,password_hash) VALUES(?,?,?,NULLIF(?,''),?,?)", u.Username, u.Name, u.Email, u.StudentNo, u.Role, u.Password); err != nil {
@@ -448,6 +448,6 @@ func (s *Store) SeedDemo(ctx context.Context, studentHash, adminHash string, now
 		if _, err = tx.ExecContext(ctx, "UPDATE exams SET published_at=? WHERE id='EX-2608'", now.Unix()); err != nil {
 			return err
 		}
-		return seedAuthorizedDemo(ctx, tx, now)
+		return seedAuthorizedDemo(ctx, tx, now, true)
 	})
 }

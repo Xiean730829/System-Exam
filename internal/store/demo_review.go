@@ -78,7 +78,7 @@ func seedDemoExtras(ctx context.Context, tx *sql.Tx, now time.Time) error {
 	return err
 }
 
-func seedAuthorizedDemo(ctx context.Context, tx *sql.Tx, now time.Time) error {
+func seedAuthorizedDemo(ctx context.Context, tx *sql.Tx, now time.Time, fresh bool) error {
 	if err := seedDemoExtras(ctx, tx, now); err != nil {
 		return err
 	}
@@ -107,5 +107,14 @@ func seedAuthorizedDemo(ctx context.Context, tx *sql.Tx, now time.Time) error {
 	_, err = tx.ExecContext(ctx, `INSERT INTO exam_grants(exam_id,term_id,action,starts_at)
        SELECT e.id,t.id,'owner',? FROM exams e JOIN teaching_terms t ON t.teacher_id=e.teacher_id
        LEFT JOIN exam_class_scope sc ON sc.exam_id=e.id WHERE (sc.class_id IS NULL AND t.duty='campus') OR (sc.class_id=t.class_id AND t.duty='lead')`, now.Unix())
+	if err != nil || !fresh {
+		return err
+	}
+	// Only the newly created sample account and sample exams receive demonstration grants.
+	_, err = tx.ExecContext(ctx, `INSERT INTO exam_grants(exam_id,term_id,action,starts_at)
+      SELECT g.exam_id,g.term_id,a.action,? FROM exam_grants g
+      JOIN exams e ON e.id=g.exam_id JOIN users u ON u.id=e.teacher_id
+      CROSS JOIN (SELECT 'export_roster' action UNION ALL SELECT 'export_grades') a
+      WHERE g.action='owner' AND u.username='admin' AND e.id IN ('EX-2601','EX-2602','EX-2603','EX-2604','EX-2605','EX-2606','EX-2607','EX-2608','EX-2701','EX-2702')`, now.Unix())
 	return err
 }

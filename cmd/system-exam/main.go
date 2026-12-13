@@ -195,6 +195,9 @@ func run(logger *slog.Logger) error {
 			return err
 		}
 	}
+	if err = revokeLegacyTeacherSessions(ctx, db, *demo); err != nil {
+		return err
+	}
 	handler, err := web.New(web.Config{TOTPKey: totpEncryptionKey, Origin: origin, NotifyHost: notifyHost, Demo: *demo, TrustProxy: trustProxy, Store: db, Payments: p, Mail: mailer, Logger: logger})
 	if err != nil {
 		return err
@@ -235,4 +238,11 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 	return nil
+}
+
+func revokeLegacyTeacherSessions(ctx context.Context, db *store.Store, demo bool) error {
+	if demo {
+		return nil
+	}
+	return db.RevokeUnboundTeacherSessions(ctx)
 }

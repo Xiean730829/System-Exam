@@ -31,9 +31,11 @@ func TestLoginNormalizesAndCountsOnlyFailures(t *testing.T) {
 	if err = db.CreateUser(ctx, store.User{Username: "student", Name: "学生", Email: "test@example.invalid", StudentNo: "S01", Role: "student", Password: hash}); err != nil {
 		t.Fatal(err)
 	}
+	// Password hashing under -race can take longer than the one-second cooldown.
+	fixed := time.Now()
 	srv := httptest.NewUnstartedServer(nil)
 	origin := "http://" + srv.Listener.Addr().String()
-	srv.Config.Handler, err = New(Config{Origin: origin, Store: db, Payments: &payment.Service{Store: db, Mode: "mock", MaxCents: 100000}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	srv.Config.Handler, err = New(Config{limitClock: func() time.Time { return fixed }, Origin: origin, Store: db, Payments: &payment.Service{Store: db, Mode: "mock", MaxCents: 100000}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
 		t.Fatal(err)
 	}

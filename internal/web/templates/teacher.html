@@ -1,7 +1,18 @@
 {{define "body"}}
 <header class="section-heading work-heading"><div><h1>{{.Title}}</h1>
 <p class="note">{{if eq .View "teacher-exams"}}查看负责的考试场次、开考时间和考位。{{else if eq .View "teacher-registrations"}}按场次核对报名与订单状态。{{else if eq .View "teacher-grades"}}录入已缴费考生的成绩，核对后统一发布。{{else if eq .View "teacher-classes"}}查看已分配班级的名单，按场次核对报名。{{else}}以班级名单为基准，汇总报名及缴费。{{end}}</p></div>
-{{if .Export}}<a class="btn secondary" href="{{.Export}}">导出 CSV</a>{{end}}</header>
+<div class="actions">{{if .Access.TermID}}<button type="button" class="btn secondary" data-show-access aria-haspopup="dialog" hidden>权限详情</button>{{end}}
+{{if .Export}}<a class="btn secondary" href="{{.Export}}">导出 CSV</a>{{end}}</div></header>
+{{if .Access.TermID}}
+<dialog class="authority-drawer" id="exam-access" aria-labelledby="access-title">
+ <form method="dialog" class="panel-title"><h2 id="access-title">权限详情</h2><button class="btn secondary" autofocus>关闭</button></form>
+ <h3>{{.Exam.Title}}</h3><p class="note">{{.Exam.ID}}{{if .ClassName}} · {{.ClassName}}{{end}}</p>
+ <dl><dt>权限来源</dt><dd>{{if .Access.Campus}}公开考务{{else}}教学班主讲{{end}} · 任期 {{.Access.TermID}}</dd>
+ <dt>当前职责</dt><dd>本场负责人</dd><dt>有效至</dt><dd>{{if .Access.End}}{{fullDate .Access.End}}{{else}}未设置截止时间{{end}}</dd>
+ <dt>名单导出</dt><dd>{{if .Access.RosterExport}}已授权{{else}}未授权{{end}}</dd>
+ <dt>成绩导出</dt><dd>{{if .Access.GradeExport}}已授权{{else}}未授权{{end}}</dd></dl>
+ <p class="note">如需变更职责，请向教务提供场次编号和用途。离任后，原场次须重新交接。</p>
+</dialog>{{end}}
 
 {{if eq .View "teacher-exams"}}
 {{if or .CanCreateCampusExam .Classes}}<details class="panel disclosure"><summary class="btn">新建场次</summary>
@@ -50,10 +61,11 @@
  <label>班级<select name="class">{{range .Classes}}<option value="{{.ID}}" {{if eq (printf "%d" .ID) $.ClassID}}selected{{end}}>{{.Name}}</option>{{end}}</select></label>
  {{if .Exams}}<label>考试场次<select name="exam"><option value="roster" {{if not .ExamID}}selected{{end}}>仅查看名单</option>{{range .Exams}}<option value="{{.ID}}" {{if eq $.ExamID .ID}}selected{{end}}>{{.Title}} · {{date .Starts}} · {{.Region}}</option>{{end}}</select></label><label>报名状态<select name="state"><option value="">全部状态</option><option value="missing" {{if eq .State "missing"}}selected{{end}}>未报名</option><option value="pending" {{if eq .State "pending"}}selected{{end}}>已报名待缴费</option><option value="confirmed" {{if eq .State "confirmed"}}selected{{end}}>已缴费</option></select></label>{{end}}<button class="btn">查看名单</button>
 </form>{{end}}
-<section class="panel pad"><h2>学生名单</h2>
+<section class="panel pad"><div class="panel-title roster-heading"><h2>学生名单</h2>
+{{if .ClassSummary.ID}}<div class="roster-summary"><b>全班 {{.ClassSummary.Size}} 人</b><span>已确认 {{.ClassSummary.Confirmed}}</span><span>待缴费 {{.ClassSummary.Pending}}</span><span>未报名 {{lenRoster .ClassSummary}}</span></div>{{end}}</div>
 {{if .ClassID}}<div class="table-scroll"><table><thead><tr><th>学号</th><th>姓名</th>{{if .ExamID}}<th>报名状态</th><th>报名编号</th>{{end}}</tr></thead><tbody>
 {{range .Roster}}<tr><td>{{.Number}}</td><td>{{.Name}}</td>{{if $.ExamID}}<td><span class="badge">{{status .State}}</span></td><td>{{.Registration}}</td>{{end}}</tr>{{else}}<tr><td colspan="{{if .ExamID}}4{{else}}2{{end}}">没有符合条件的学生。</td></tr>{{end}}</tbody></table></div>
-{{else}}<p class="note">暂无已授权的班级。</p>{{end}}</section>
+{{if gt .Pages 1}}{{template "pager" .}}{{end}}{{else}}<p class="note">暂无已授权的班级。</p>{{end}}</section>
 
 {{else}}
 {{if .Exams}}<form class="panel filters" method="get">{{template "teacher-exam-select" .}}<label>统计范围<select name="class"><option value="">全部班级</option>{{range .Classes}}<option value="{{.ID}}" {{if eq (printf "%d" .ID) $.ClassID}}selected{{end}}>{{.Name}}</option>{{end}}</select></label><button class="btn">查看统计</button></form>{{end}}

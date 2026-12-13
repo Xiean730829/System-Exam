@@ -4,7 +4,9 @@
 
 ## 在 Windows 上启动演示
 
-安装 Go 1.27.4 或更新的受支持版本。进入仓库目录，在 PowerShell 中执行：
+解压 Windows 演示包后，双击 `start-demo.cmd`，看到服务启动提示后打开下方登录链接。脚本使用独立的 `data/campus-demo-v2.db`，仅在本机模拟支付，关闭窗口即可停止。源码目录运行同一脚本需要 Go 1.27.4。
+
+也可在源码目录用 PowerShell 启动默认演示库。
 
 ~~~powershell
 go run ./cmd/system-exam -demo
@@ -16,6 +18,12 @@ go run ./cmd/system-exam -demo
 - 教师可以选择对应场次核验订单，编辑班级、批量录入学生、筛出未报名学生并导出记录。新建场次时可选择全部学生或自己管理的某个班级。演示版附带「班级专场 · 计算机基础」。演示学生可查询已发布的 92 分。教师在「成绩管理」选择「校内英语阶段测试」，核对并重新输入当前密码后，可发布已录入的 88 分。
 - 「其他考试」收录 CET、NCRE、普通话、软考和一级建造师的报名入口及官网公告。进入官网前先核对机构、域名和意向考区。地区选择只用于站内提示。
 - CET 水印取自教育部教育考试院发布的[报名流程截图](https://resource.neea.edu.cn/project/CET/News/RegisterFlow.pdf?v=261.1)，用于课设中的考试主题识别。其余考试使用随项目提供的学科图标和独立配色。
+
+## 正式环境升级前
+
+1. 备份数据库，在副本上演练。按[教师动态口令](docs/教师动态口令.md)创建并妥善保管库外密钥，设置 `EXAM_TOTP_KEY_FILE` 后再启动正式服务。未绑定口令的教师必须先由管理员绑定，已有单因素会话会在正式启动时被撤销。
+2. 旧的场次标记不会自动转成新任期。按[授权与交接](docs/authorization.md)核验班级或公开考务资格，再逐场交接。原订单仍可核对。名单和成绩的导出需[分别授权](docs/场次职责.md)。
+3. [订单核对](docs/订单核对.md)说明付款结果未知时的处理。[开发进度](docs/任期与支付进度.md)列出集成测试范围和未完成功能。
 
 ## 微信 Native 真实支付
 
@@ -54,6 +62,7 @@ $env:EXAM_NEW_PASSWORD = Read-Host "输入至少 12 字节的新密码" -MaskInp
 go run ./cmd/system-exam -create-user teacher01 -role teacher -name "周老师" -email "teacher@example.com"
 go run ./cmd/system-exam -create-user student01 -role student -name "林同学" -email "student@example.com" -student-no 24010101
 Remove-Item Env:EXAM_NEW_PASSWORD
+# 完成上方的密钥配置和教师绑定后启动
 go run ./cmd/system-exam
 ~~~
 

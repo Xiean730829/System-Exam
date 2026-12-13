@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -16,7 +17,7 @@ import (
 )
 
 func (s *Server) teacherExams(w http.ResponseWriter, r *http.Request, u store.User) {
-	const size = 8
+	const size = 5
 	page := number(r.URL.Query().Get("page"), 1, 10000, 1)
 	exams, count, err := s.config.Store.Exams(r.Context(), store.ExamFilter{Teacher: u.ID, Limit: size, Offset: (page - 1) * size})
 	if err != nil {
@@ -104,6 +105,9 @@ func (s *Server) teacherScope(w http.ResponseWriter, r *http.Request, u store.Us
 	}
 	if d.ExamID != "" {
 		d.Exam, err = s.config.Store.OwnExam(r.Context(), u.ID, d.ExamID)
+		if err == nil && q.Get("export") != "csv" {
+			d.Access, err = s.config.Store.AccessSummary(r.Context(), u.ID, d.ExamID)
+		}
 		if err != nil {
 			s.dbError(w, r, u, err)
 			return d, false
@@ -134,7 +138,7 @@ func (s *Server) teacherEntries(w http.ResponseWriter, r *http.Request, u store.
 			d.Error = "该考生的成绩已在其他页面更新。请核对当前成绩后再修改。"
 		}
 	}
-	const size = 8
+	const size = 5
 	d.Page = number(q.Get("page"), 1, 10000, 1)
 	d.Size = size
 	d.Search = trim(q.Get("q"), 100)
@@ -204,7 +208,18 @@ func (s *Server) teacherEntries(w http.ResponseWriter, r *http.Request, u store.
 	selection := r.URL.Query()
 	selection.Set("exam", d.ExamID)
 	selection.Set("export", "csv")
-	d.Export = r.URL.Path + "?" + selection.Encode()
+	action := "export_roster"
+	if grades {
+		action = "export_grades"
+	}
+	allowed, err := s.config.Store.ExamExportAllowed(r.Context(), u.ID, d.ExamID, action)
+	if err != nil {
+		s.dbError(w, r, u, err)
+		return
+	}
+	if allowed {
+		d.Export = r.URL.Path + "?" + selection.Encode()
+	}
 	// The publish action repeats these checks in the database to avoid a race.
 	if grades && d.Exam.Published == 0 && d.Exam.Ends <= d.Now && d.Summary.Confirmed > 0 {
 		release, err := s.config.Store.GradeRelease(r.Context(), u.ID, d.ExamID)
@@ -303,6 +318,26 @@ func (s *Server) classes(w http.ResponseWriter, r *http.Request, u store.User) {
 			return
 		}
 		d.Roster = rows
+		if q.Get("export") != "csv" {
+			// Keep the denominator independent of the selected registration state.
+			if d.ExamID != "" {
+				reports, reportErr := s.config.Store.ClassReports(r.Context(), u.ID, id, d.ExamID)
+				if reportErr != nil {
+					s.dbError(w, r, u, reportErr)
+					return
+				}
+				if len(reports) != 1 {
+					s.dbError(w, r, u, sql.ErrNoRows)
+					return
+				}
+				d.ClassSummary = reports[0]
+			}
+			d.Count, d.Size = len(rows), 5
+			d.Page = min(number(q.Get("page"), 1, 10000, 1), max(1, (d.Count+d.Size-1)/d.Size))
+			d.Pages, d.Previous, d.Next = pageLinks(r, d.Count, d.Page, d.Size)
+			start := (d.Page - 1) * d.Size
+			d.Roster = rows[start:min(start+d.Size, d.Count)]
+		}
 		if d.ExamID == "" {
 			s.view(w, r, "teacher", d, 0)
 			return
@@ -318,6 +353,29 @@ func (s *Server) classes(w http.ResponseWriter, r *http.Request, u store.User) {
 			if !s.checkExamExport(w, r, u, d.ExamID, "export_roster") {
 				return
 			}
+			currentClasses, err := s.config.Store.Classes(r.Context(), u.ID)
+			if err != nil {
+				s.dbError(w, r, u, err)
+				return
+			}
+			valid := false
+			for _, c := range currentClasses {
+				if c.ID == id && c.Name == d.ClassName {
+					valid = true
+				}
+			}
+			current, err := s.config.Store.ClassEntries(r.Context(), u.ID, id, d.ExamID, d.State)
+			if err != nil {
+				s.dbError(w, r, u, err)
+				return
+			}
+			if !valid || !reflect.DeepEqual(rows, current) {
+				s.fail(w, r, u, http.StatusConflict, "班级权限或名单已变化，请刷新后重试。")
+				return
+			}
+			if !s.checkExamExport(w, r, u, d.ExamID, "export_roster") {
+				return
+			}
 			csvFile(w, "class-"+d.ClassID+".csv", []string{"班级", "考试场次", "学号", "姓名", "报名状态", "报名编号"}, out)
 			return
 		}
@@ -325,7 +383,14 @@ func (s *Server) classes(w http.ResponseWriter, r *http.Request, u store.User) {
 		query.Set("class", d.ClassID)
 		query.Set("exam", d.ExamID)
 		query.Set("export", "csv")
-		d.Export = r.URL.Path + "?" + query.Encode()
+		allowed, err := s.config.Store.ExamExportAllowed(r.Context(), u.ID, d.ExamID, "export_roster")
+		if err != nil {
+			s.dbError(w, r, u, err)
+			return
+		}
+		if allowed {
+			d.Export = r.URL.Path + "?" + query.Encode()
+		}
 	}
 	s.view(w, r, "teacher", d, 0)
 }
@@ -410,6 +475,11 @@ func (s *Server) statistics(w http.ResponseWriter, r *http.Request, u store.User
 		}
 		d.Reports = rows
 		if r.URL.Query().Get("export") == "csv" {
+			beforeRoster, err := s.reportRosters(r, u, d.ExamID, rows)
+			if err != nil {
+				s.dbError(w, r, u, err)
+				return
+			}
 			if !s.checkExamExport(w, r, u, d.ExamID, "export_roster") {
 				return
 			}
@@ -420,13 +490,49 @@ func (s *Server) statistics(w http.ResponseWriter, r *http.Request, u store.User
 			if !s.checkExamExport(w, r, u, d.ExamID, "export_roster") {
 				return
 			}
+			current, err := s.config.Store.ClassReports(r.Context(), u.ID, id, d.ExamID)
+			if err != nil {
+				s.dbError(w, r, u, err)
+				return
+			}
+			afterRoster, err := s.reportRosters(r, u, d.ExamID, current)
+			if err != nil {
+				s.dbError(w, r, u, err)
+				return
+			}
+			if !reflect.DeepEqual(rows, current) || !reflect.DeepEqual(beforeRoster, afterRoster) {
+				s.fail(w, r, u, http.StatusConflict, "班级权限或名单已变化，请刷新后重试。")
+				return
+			}
+			if id != 0 {
+				found := false
+				for _, row := range current {
+					if row.ID == id {
+						found = true
+					}
+				}
+				if !found {
+					s.fail(w, r, u, http.StatusConflict, "班级权限已变化，请刷新后重试。")
+					return
+				}
+			}
+			if !s.checkExamExport(w, r, u, d.ExamID, "export_roster") {
+				return
+			}
 			csvFile(w, "statistics-"+d.ExamID+".csv", []string{"考试场次", "班级", "名单人数", "已报名", "未报名", "待缴费", "已缴费"}, out)
 			return
 		}
 		query := r.URL.Query()
 		query.Set("exam", d.ExamID)
 		query.Set("export", "csv")
-		d.Export = r.URL.Path + "?" + query.Encode()
+		allowed, err := s.config.Store.ExamExportAllowed(r.Context(), u.ID, d.ExamID, "export_roster")
+		if err != nil {
+			s.dbError(w, r, u, err)
+			return
+		}
+		if allowed {
+			d.Export = r.URL.Path + "?" + query.Encode()
+		}
 	}
 	s.view(w, r, "teacher", d, 0)
 }
@@ -442,4 +548,16 @@ func (s *Server) checkExamExport(w http.ResponseWriter, r *http.Request, u store
 		return false
 	}
 	return true
+}
+
+func (s *Server) reportRosters(r *http.Request, u store.User, exam string, reports []store.ClassReport) (map[int64][]store.ClassEntry, error) {
+	result := make(map[int64][]store.ClassEntry, len(reports))
+	for _, report := range reports {
+		rows, err := s.config.Store.ClassEntries(r.Context(), u.ID, report.ID, exam, "")
+		if err != nil {
+			return nil, err
+		}
+		result[report.ID] = rows
+	}
+	return result, nil
 }

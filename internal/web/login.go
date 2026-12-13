@@ -135,7 +135,7 @@ func (s *Server) login(role string) http.HandlerFunc {
 		}
 		defer func() { <-s.authWork }()
 		key, lease := auth.TokenHash(d.Username), auth.Token()
-		wait, err := s.config.Store.ReserveLogin(r.Context(), key, lease, now)
+		wait, err := s.config.Store.ReserveLogin(r.Context(), key, lease, s.config.limitClock())
 		if err != nil {
 			if errors.Is(err, store.ErrLoginLimitCapacity) {
 				s.loginCapacityRejected.Add(1)
@@ -176,7 +176,7 @@ func (s *Server) login(role string) http.HandlerFunc {
 		if !valid || user.Role != role {
 			// A disconnected client must not erase a completed failed check.
 			settleCtx, settleCancel := context.WithTimeout(context.Background(), 2*time.Second)
-			err = s.config.Store.FinishLogin(settleCtx, key, lease, false, time.Now())
+			err = s.config.Store.FinishLogin(settleCtx, key, lease, false, s.config.limitClock())
 			settleCancel()
 			if err != nil {
 				s.dbError(w, r, store.User{}, err)
@@ -203,7 +203,7 @@ func (s *Server) login(role string) http.HandlerFunc {
 					s.dbError(w, r, store.User{}, err)
 					return
 				}
-				if err = s.config.Store.FinishLogin(r.Context(), key, lease, true, time.Now()); err != nil {
+				if err = s.config.Store.FinishLogin(r.Context(), key, lease, true, s.config.limitClock()); err != nil {
 					s.dbError(w, r, store.User{}, err)
 					return
 				}
@@ -236,7 +236,7 @@ func (s *Server) login(role string) http.HandlerFunc {
 			s.dbError(w, r, store.User{}, err)
 			return
 		}
-		if err = s.config.Store.FinishLogin(r.Context(), key, lease, true, time.Now()); err != nil {
+		if err = s.config.Store.FinishLogin(r.Context(), key, lease, true, s.config.limitClock()); err != nil {
 			s.dbError(w, r, store.User{}, err)
 			return
 		}

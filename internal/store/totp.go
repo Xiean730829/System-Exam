@@ -36,10 +36,6 @@ func (s *Store) Challenge(ctx context.Context, token string, now time.Time) (int
 	e := s.QueryRowContext(ctx, `SELECT c.user_id,t.secret,c.return_to FROM teacher_challenges c JOIN teacher_totp t ON t.user_id=c.user_id JOIN users u ON u.id=c.user_id AND u.password_hash=c.password_hash AND u.role='teacher' WHERE c.token_hash=? AND c.expires_at>? AND c.attempts<5`, token, now.Unix()).Scan(&id, &b, &back)
 	return id, b, back, e
 }
-func (s *Store) FailChallenge(ctx context.Context, token string) error {
-	_, e := s.ExecContext(ctx, "UPDATE teacher_challenges SET attempts=attempts+1 WHERE token_hash=?", token)
-	return e
-}
 func (s *Store) CompleteChallenge(ctx context.Context, token string, id, step int64, session, previous string, now time.Time) error {
 	return s.Transaction(ctx, func(tx *sql.Tx) error {
 		res, e := tx.ExecContext(ctx, `UPDATE teacher_totp SET last_step=? WHERE user_id=? AND last_step<? AND EXISTS(SELECT 1 FROM teacher_challenges c JOIN users u ON u.id=c.user_id AND u.password_hash=c.password_hash AND u.role='teacher' WHERE c.token_hash=? AND c.user_id=? AND c.expires_at>? AND c.attempts<=5)`, step, id, step, token, id, now.Unix())
@@ -71,4 +67,10 @@ func (s *Store) ClaimChallenge(ctx context.Context, token string, now time.Time)
 		return tx.QueryRowContext(ctx, `SELECT c.user_id,t.secret,c.return_to FROM teacher_challenges c JOIN teacher_totp t ON t.user_id=c.user_id JOIN users u ON u.id=c.user_id AND u.password_hash=c.password_hash AND u.role='teacher' WHERE c.token_hash=?`, token).Scan(&id, &secret, &back)
 	})
 	return id, secret, back, err
+}
+
+// RevokeUnboundTeacherSessions removes sessions issued before mandatory MFA enrollment.
+func (s *Store) RevokeUnboundTeacherSessions(ctx context.Context) error {
+	_, err := s.ExecContext(ctx, `DELETE FROM sessions WHERE user_id IN (SELECT u.id FROM users u WHERE u.role='teacher' AND NOT EXISTS (SELECT 1 FROM teacher_totp t WHERE t.user_id=u.id))`)
+	return err
 }

@@ -11,14 +11,16 @@ if (form) {
   let retry;
 
   function pageSize() {
-    if (window.innerWidth <= 680) {
-      if (window.innerHeight >= 820) return 4;
-      if (window.innerHeight >= 740) return 3;
-      return window.innerHeight >= 660 ? 2 : 1;
-    }
-    if (window.innerHeight >= 735) return 5;
-    if (window.innerHeight >= 645) return 4;
-    return window.innerHeight >= 560 ? 3 : 2;
+    // Measure the filters and the rendered rows so wrapped names do not hide pagination.
+    const slots = result.querySelector(".exam-slots");
+    const compact = window.innerWidth <= 680;
+    const bottom = parseFloat(getComputedStyle(document.querySelector("main")).paddingBottom);
+    const fixed = slots.getBoundingClientRect().top + scrollY +
+      (result.getBoundingClientRect().bottom - slots.getBoundingClientRect().bottom) + bottom;
+    const heights = Array.from(slots.querySelectorAll(".exam-row"), row => row.getBoundingClientRect().height);
+    const rowHeight = Math.max(compact ? 92 : 62, ...heights);
+    const capacity = Math.floor((window.innerHeight - fixed) / rowHeight);
+    return Math.max(1, Math.min(compact ? 4 : 5, capacity));
   }
   function searchURL() {
     const destination = new URL(form.action);
@@ -171,7 +173,7 @@ if (checkout) {
       } else if (state !== "pending") {
         throw new Error("无法识别订单状态");
       }
-      network.hidden = !!code && code.hidden ? false : true;
+      network.hidden = !code || !code.hidden;
       delay = 3000;
     } catch {
       hideCode();
@@ -211,3 +213,10 @@ for (const once of document.querySelectorAll("form[data-submit-once]")) {
 }
 
 document.querySelector("[data-print-ticket]")?.addEventListener("click", () => window.print());
+
+const permissions = document.getElementById("exam-access");
+const showAccess = document.querySelector("[data-show-access]");
+if (permissions && showAccess && typeof permissions.showModal === "function") {
+  showAccess.hidden = false;
+  showAccess.addEventListener("click", () => permissions.showModal());
+}
