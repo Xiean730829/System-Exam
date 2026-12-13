@@ -1,5 +1,6 @@
 {{define "body"}}<header class="section-heading"><div><h1>成绩查询</h1><p class="note">按报名场次查询本人已发布的成绩。</p></div></header>
-<form class="panel filters" method="get" action="/student/scores">
+<form class="panel filters" method="post" action="/student/scores">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
 <label>考试场次<select name="exam" required><option value="">选择场次</option>{{range .Mine}}<option value="{{.ExamID}}" {{if eq .ExamID $.ExamID}}selected{{end}}>{{.Title}} · {{date .Starts}} · {{.Region}}</option>{{end}}</select></label>
 <label>报名编号（选填）<input type="search" name="no" value="{{.Search}}" maxlength="36" placeholder="可从我的报名复制"></label><button class="btn">查询成绩</button></form>
 <section class="panel score-result"><div class="score-info"><h2>查询结果</h2>

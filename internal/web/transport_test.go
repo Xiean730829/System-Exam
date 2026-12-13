@@ -23,6 +23,9 @@ func TestHTTPSAdmissionBehindProxy(t *testing.T) {
 		{"untrusted peer", "192.0.2.5:1234", "exam.example", "/login", true, false, []string{"https"}, 400},
 		{"ambiguous protocol", "127.0.0.1:1234", "exam.example", "/login", true, false, []string{"https", "http"}, 400},
 		{"callback HTTPS", "[::1]:1234", "pay.example", "/payments/wechat/notify", true, false, []string{"https"}, 204},
+		{"site host cannot receive separate callback", "[::1]:1234", "exam.example", "/payments/wechat/notify", true, false, []string{"https"}, 421},
+		{"callback query rejected", "[::1]:1234", "pay.example", "/payments/wechat/notify?x=1", true, false, []string{"https"}, 400},
+		{"callback encoding rejected", "[::1]:1234", "pay.example", "/payments/wechat/%6eotify", true, false, []string{"https"}, 400},
 		{"callback host isolated", "[::1]:1234", "pay.example", "/login", true, false, []string{"https"}, 421},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

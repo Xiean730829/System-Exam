@@ -23,7 +23,7 @@ func (s *Store) ExamProgresses(ctx context.Context, student int64, exams []Exam)
 		args = append(args, exam.ID)
 	}
 	placeholders := strings.Repeat("?,", len(exams)-1) + "?"
-	rows, err := s.QueryContext(ctx, `SELECT r.exam_id,r.id,r.state,COALESCE(o.id,''),COALESCE(o.expires_at,0),COALESCE(o.provider='wechat' AND o.gateway_started=1 AND o.code_url IS NULL,0)
+	rows, err := s.QueryContext(ctx, `SELECT r.exam_id,r.id,r.state,COALESCE(o.id,''),COALESCE(o.expires_at,0),COALESCE(o.provider='wechat' AND o.gateway_started=1 AND o.code_url IS NULL,0) OR EXISTS(SELECT 1 FROM mock_charges WHERE order_id=o.id)
 		FROM registrations r LEFT JOIN orders o ON o.registration_id=r.id AND o.state IN ('pending','paid')
 		WHERE r.student_id=? AND r.exam_id IN (`+placeholders+`)`, args...)
 	if err != nil {

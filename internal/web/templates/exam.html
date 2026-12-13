@@ -6,7 +6,7 @@
  </div></div><aside class="panel confirm-card"><h2>{{if $progress.State}}报名信息{{else}}确认报名{{end}}</h2><p class="note">场次 {{.Exam.ID}} · 请核对时间、地点与报名费。</p><div class="confirm-price"><span>报名费</span><strong>¥{{money .Exam.Fee}}</strong></div><div class="actions">
  {{if eq $progress.State "confirmed"}}<a class="btn" href="/student/registrations/{{$progress.Registration}}/ticket">查看准考凭证</a>
  {{else if and (eq $progress.State "pending") $progress.OrderID}}<a class="btn" href="/student/pay/{{$progress.OrderID}}">{{if or (le $progress.Expires .Now) $progress.Review}}查看订单状态{{else}}继续缴费{{end}}</a>
- {{else}}<form data-submit-once method="post" action="/student/exams/{{.Exam.ID}}/register"><input type="hidden" name="csrf" value="{{.CSRF}}">
+ {{else if and .MockPayment (not .Demo)}}<p class="note">支付未开通，暂不接受新报名。</p>{{else}}<form data-submit-once method="post" action="/student/exams/{{.Exam.ID}}/register"><input type="hidden" name="csrf" value="{{.CSRF}}">
  <button class="btn" type="submit" {{if or (not .CanEnroll) (lt .Now .Exam.Opens) (ge .Now .Exam.Closes) (le .Exam.Remaining 0)}}disabled{{end}}>确认报名并去缴费</button>
  </form>{{end}}{{if .ReturnTo}}<a class="btn secondary" href="{{.ReturnTo}}">返回筛选结果</a>{{else}}<a class="btn secondary" href="/student/exams">返回场次</a>{{end}}
  </div>

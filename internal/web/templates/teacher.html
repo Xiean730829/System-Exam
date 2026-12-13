@@ -27,8 +27,8 @@
 
 {{else if or (eq .View "teacher-registrations") (eq .View "teacher-grades")}}
 {{if .ExamID}}
-<form class="panel filters" method="get">{{template "teacher-exam-select" .}}
-<label>考生搜索<input type="search" name="q" value="{{.Search}}" placeholder="姓名开头、学号或报名编号"></label>
+<form class="panel filters" method="post" action="{{if eq .View "teacher-grades"}}/teacher/grades/search{{else}}/teacher/registrations/search{{end}}"><input type="hidden" name="csrf" value="{{.CSRF}}">{{template "teacher-exam-select" .}}
+<label>考生搜索<input type="search" name="q" autocomplete="off" value="{{.Search}}" placeholder="姓名开头、学号或报名编号"></label>
 {{if eq .View "teacher-registrations"}}{{template "state-filter" .}}{{end}}
 <button class="btn">搜索</button></form>
 <div class="metrics"><div class="panel"><span>已报名</span><strong>{{.Summary.Registered}} 人</strong></div><div class="panel"><span>已缴费</span><strong>{{.Summary.Confirmed}} 人</strong></div></div>

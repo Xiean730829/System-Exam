@@ -416,3 +416,17 @@ section[aria-label="订单时间线"] ol { color:var(--muted); padding-left:20px
  .teacher + main .metrics .panel { display:block; }
  .authority-drawer { padding:20px; }
 }
+
+/* Payment summary and simulated receipt */
+.checkout-layout .confirm-card { min-width:0; overflow-wrap:anywhere; }
+.checkout-actions > form, .checkout-actions > .actions { margin-top:16px; }
+.checkout-label { color:var(--blue-dark); font-weight:700; font-size:14px; letter-spacing:.04em; }
+.checkout-actions .verified-receipt { color:#12654e; background:#e8f6f0; padding:10px 12px; border-radius:8px; font-size:14px; }
+.checkout-actions code { font-size:13px; }
+.mock-choices > button { width:100%; }
+.mock-choices details { margin-top:16px; font-size:14px; }
+.mock-choices summary { cursor:pointer; font-weight:650; color:var(--blue-dark); }
+.mock-choices details .actions { margin-top:10px; }
+.checkout-actions .secondary-actions { padding-top:12px; border-top:1px solid var(--line); }
+.checkout-actions .secondary-actions form[action$="/sync"] { order:-1; }
+.checkout-actions .qr { max-width:100%; height:auto; }

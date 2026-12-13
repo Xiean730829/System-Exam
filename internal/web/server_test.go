@@ -37,9 +37,14 @@ func TestPrivateEnrollmentFlow(t *testing.T) {
 	if err = db.SeedDemo(ctx, hash, adminHash, time.Now()); err != nil {
 		t.Fatal(err)
 	}
+	payments := &payment.Service{Store: db, Mode: "mock", MaxCents: 100000}
+	if err = payments.StartDemo(); err != nil {
+		t.Fatal(err)
+	}
+	defer payments.StopDemo()
 	server := httptest.NewUnstartedServer(nil)
 	origin := "http://" + server.Listener.Addr().String()
-	server.Config.Handler, err = New(Config{Origin: origin, Demo: true, Store: db, Payments: &payment.Service{Store: db, Mode: "mock", MaxCents: 100000}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	server.Config.Handler, err = New(Config{Origin: origin, Demo: true, Store: db, Payments: payments, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,12 +168,50 @@ func TestPrivateEnrollmentFlow(t *testing.T) {
 	if r = req(student, pay+"/open", url.Values{"csrf": {token}, "amount": {"1"}}); r.status != 303 {
 		t.Fatalf("模拟下单失败: %+v", r)
 	}
-	if r = req(student, pay+"/mock", url.Values{"csrf": {token}, "result": {"failure"}}); r.status != 200 || !strings.Contains(r.body, "仍为待缴费") {
-		t.Fatalf("付款失败状态错误: %+v", r)
+	intent := func(page response, action string) url.Values {
+		t.Helper()
+		match := regexp.MustCompile(`name="intent" value="(` + action + `[.][^"]+)"`).FindStringSubmatch(page.body)
+		if len(match) != 2 {
+			t.Fatalf("missing %s intent, status %d", action, page.status)
+		}
+		return url.Values{"csrf": {token}, "intent": {match[1]}}
 	}
-	for i := 0; i < 2; i++ {
-		if r = req(student, pay+"/mock", url.Values{"csrf": {token}, "result": {"success"}}); r.status != 303 {
-			t.Fatalf("模拟支付失败: %+v", r)
+	page := req(student, pay, nil)
+	if r = req(student, pay+"?result=success", nil); r.status != 400 {
+		t.Fatal("payment URL accepted query")
+	}
+	if r = req(student, pay+"/mock", nil); r.status != 405 {
+		t.Fatal("GET mock action accepted")
+	}
+	if r = req(student, pay+"/mock", url.Values{"csrf": {token}, "result": {"success"}}); r.status != 409 {
+		t.Fatal("legacy result accepted")
+	}
+	bad := intent(page, "charge")
+	bad.Set("amount", "1")
+	if r = req(student, pay+"/mock", bad); r.status != 409 {
+		t.Fatal("client amount accepted")
+	}
+	bad = intent(page, "failure")
+	bad.Set("intent", strings.Replace(bad.Get("intent"), "failure.", "charge.", 1))
+	if r = req(student, pay+"/mock", bad); r.status != 409 {
+		t.Fatal("action substitution accepted")
+	}
+	if r = req(student, pay+"/mock", intent(page, "failure")); r.status != 200 || !strings.Contains(r.body, "仍为待缴费") {
+		t.Fatal("failure state wrong")
+	}
+	if r = req(student, pay+"/mock", intent(page, "charge")); r.status != 409 {
+		t.Fatal("reused form accepted")
+	}
+	if r = req(student, pay+"/mock", intent(req(student, pay, nil), "invalid")); r.status != 409 || !strings.Contains(r.body, "回执签名无效") {
+		t.Fatal("invalid signature not rejected")
+	}
+	if r = req(student, ticket, nil); r.status != 404 {
+		t.Fatal("ticket issued without payment")
+	}
+	valid := intent(req(student, pay, nil), "charge")
+	for range 2 {
+		if r = req(student, pay+"/mock", valid); r.status != 303 || r.location != pay {
+			t.Fatalf("模拟支付失败: %d", r.status)
 		}
 	}
 	if r = req(student, pay, nil); !strings.Contains(r.body, "报名成功") || !strings.Contains(r.body, "¥30.00") {
@@ -226,6 +269,19 @@ func TestPrivateEnrollmentFlow(t *testing.T) {
 	if r = req(student, "/student/scores?exam=EX-2608", nil); r.status != 200 || !strings.Contains(r.body, "92 分") {
 		t.Fatalf("查分错误: %+v", r)
 	}
+	scorePage := req(student, "/student/scores", nil)
+	if !strings.Contains(scorePage.body, `method="post" action="/student/scores"`) {
+		t.Fatal("查分表单未使用 POST")
+	}
+	if r = req(student, "/student/scores", url.Values{"exam": {"EX-2608"}, "no": {"PRIVATE-NUMBER"}}); r.status != 403 {
+		t.Fatalf("查分缺少 CSRF 时应被拒绝: %d", r.status)
+	}
+	if r = req(student, "/student/scores", url.Values{"csrf": {csrf(scorePage)}, "exam": {"EX-2608"}, "no": {"PRIVATE-NUMBER"}}); r.status != 200 || !strings.Contains(r.body, "未找到匹配") || r.location != "" {
+		t.Fatalf("查分 POST 错误: %+v", r)
+	}
+	if r = req(student, "/student/scores?exam=EX-2608&no=PRIVATE-NUMBER", nil); strings.Contains(r.body, "PRIVATE-NUMBER") {
+		t.Fatal("GET 查分回显了敏感编号")
+	}
 	// Advance this fixture's schedule so the same enrollment can enter the grading workflow.
 	now := time.Now()
 	if _, err = db.ExecContext(ctx, "UPDATE exams SET opens_at=?,closes_at=?,starts_at=?,ends_at=? WHERE id='EX-2601'",
@@ -238,6 +294,23 @@ func TestPrivateEnrollmentFlow(t *testing.T) {
 		t.Fatalf("未录入成绩时核对页有误: %d", review.status)
 	}
 	teacherToken := csrf(req(teacher, "/teacher/grades?exam=EX-2601", nil))
+	search := req(teacher, "/teacher/grades/search", url.Values{"csrf": {teacherToken}, "q": {match[1]}, "exam": {"EX-2601"}})
+	if search.status != 303 || strings.Contains(search.location, match[1]) || !strings.Contains(search.location, "filter=") {
+		t.Fatal("private search appeared in redirect")
+	}
+	filtered := req(teacher, search.location, nil)
+	if filtered.status != 200 || !strings.Contains(filtered.body, match[1]) || strings.Contains(filtered.body, "q="+match[1]) {
+		t.Fatal("filtered result missing")
+	}
+	if resp := req(teacher, strings.Replace(search.location, "/grades", "/registrations", 1)+"&export=csv", nil); resp.status != 400 {
+		t.Fatal("filter accepted in another view")
+	}
+	if resp := req(teacher, search.location+"x&export=csv", nil); resp.status != 400 {
+		t.Fatal("changed filter yielded export")
+	}
+	if resp := req(teacher, "/teacher/grades?exam=EX-2601&q=private&export=csv", nil); resp.status != 400 {
+		t.Fatal("raw query accepted")
+	}
 	grade := url.Values{"csrf": {teacherToken}, "exam": {"EX-2601"}, "registration": {match[1]}, "score": {"88"}, "grade_revision": {"0"}}
 	if r = req(teacher, "/teacher/grades", grade); r.status != 303 {
 		t.Fatalf("保存成绩草稿失败: %d", r.status)
@@ -279,6 +352,9 @@ func TestPrivateEnrollmentFlow(t *testing.T) {
 	validReview := publishForm(req(teacher, reviewPath, nil))
 	anotherTeacherSession := client()
 	login(anotherTeacherSession, "admin", auth.DemoAdminPassword, "/teacher/exams")
+	if resp := req(anotherTeacherSession, search.location, nil); resp.status != 400 {
+		t.Fatal("another session accepted search filter")
+	}
 	validReview.Set("csrf", csrf(req(anotherTeacherSession, reviewPath, nil)))
 	if r = req(anotherTeacherSession, "/teacher/publish", validReview); r.status != 409 {
 		t.Fatalf("发布核对可在另一会话使用: %d", r.status)
@@ -367,6 +443,10 @@ func TestPrivateEnrollmentFlow(t *testing.T) {
 	issued := time.Now()
 	if err = db.SaveReset(ctx, candidate.ID, auth.TokenHash(resetToken), issued, issued.Add(auth.ResetLifetime)); err != nil {
 		t.Fatal(err)
+	}
+	fragmentPage := req(recovering, "/reset", nil)
+	if fragmentPage.status != 200 || !strings.Contains(fragmentPage.body, `data-reset-token`) || strings.Contains(fragmentPage.body, resetToken) {
+		t.Fatal("重置页面未准备接收片段令牌")
 	}
 	resetPage := req(recovering, "/reset?token="+url.QueryEscape(resetToken), nil)
 	if resetPage.status != 200 || !strings.Contains(resetPage.body, resetToken) {

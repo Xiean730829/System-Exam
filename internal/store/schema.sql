@@ -150,3 +150,14 @@ BEGIN
  INSERT INTO payment_activity(order_id,closed_at) VALUES(NEW.id,unixepoch())
  ON CONFLICT(order_id) DO UPDATE SET closed_at=excluded.closed_at;
 END;
+
+-- Local simulator only. A gateway charge and its retry job commit together.
+CREATE TABLE IF NOT EXISTS mock_charges (
+ order_id TEXT PRIMARY KEY REFERENCES orders(id),
+ transaction_id TEXT NOT NULL UNIQUE, amount INTEGER NOT NULL CHECK(amount>0),
+ paid_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mock_intents (
+ digest TEXT PRIMARY KEY, expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS mock_intents_expiry ON mock_intents(expires_at);

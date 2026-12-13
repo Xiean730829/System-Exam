@@ -23,30 +23,68 @@ func loginPath(role string) string {
 }
 
 func loginReturn(role, raw string) string {
-	if len(raw) > 1000 {
+	if len(raw) > 1000 || strings.Contains(raw, "#") {
 		return ""
 	}
 	target, err := url.ParseRequestURI(raw)
-	if err != nil || target.IsAbs() || target.Host != "" || target.RawPath != "" ||
+	if err != nil || target.IsAbs() || target.Host != "" || target.RawPath != "" || target.EscapedPath() != target.Path ||
 		target.Path != path.Clean(target.Path) || strings.ContainsAny(target.Path, "\\%") {
 		return ""
 	}
+	parts := strings.Split(strings.TrimPrefix(target.Path, "/"), "/")
+	allowed := false
 	switch role {
 	case "student":
-		if !strings.HasPrefix(target.Path, "/student/") ||
-			strings.HasSuffix(target.Path, "/qr") || strings.HasSuffix(target.Path, "/status") {
-			return ""
+		if len(parts) == 2 && parts[0] == "student" {
+			switch parts[1] {
+			case "exams", "registrations", "scores", "external":
+				allowed = true
+			}
+		} else if len(parts) == 3 && parts[0] == "student" && parts[2] != "" {
+			allowed = parts[1] == "exams" || parts[1] == "pay"
+		} else if len(parts) == 4 && parts[0] == "student" && parts[2] != "" {
+			allowed = parts[1] == "registrations" && parts[3] == "ticket" || parts[1] == "external" && (parts[3] == "signup" || parts[3] == "guide")
 		}
 	case "teacher":
-		if !strings.HasPrefix(target.Path, "/teacher/") || target.Path == "/teacher/login" {
-			return ""
+		if len(parts) == 2 && parts[0] == "teacher" {
+			switch parts[1] {
+			case "exams", "registrations", "grades", "grade-review", "classes", "statistics":
+				allowed = true
+			}
 		}
-	default:
+	}
+	if !allowed {
 		return ""
 	}
-	query := target.Query()
-	query.Del("fragment")
-	query.Del("export")
+	// Only retain display filters. Never copy tokens, receipts, export actions
+	// or teacher name/student number searches into the login URL.
+	var fields []string
+	switch target.Path {
+	case "/student/exams":
+		fields = []string{"region", "venue", "month", "q", "page", "size", "all"}
+	case "/student/scores":
+		fields = []string{"exam"}
+	case "/student/external":
+		fields = []string{"category", "region", "q"}
+	case "/teacher/exams":
+		fields = []string{"page"}
+	case "/teacher/classes", "/teacher/grades", "/teacher/registrations", "/teacher/statistics", "/teacher/grade-review":
+		fields = []string{"exam", "class", "state", "page"}
+	default:
+		if parts[1] == "external" {
+			fields = []string{"region"}
+		}
+	}
+	incoming, err := url.ParseQuery(target.RawQuery)
+	if err != nil {
+		return ""
+	}
+	query := url.Values{}
+	for _, key := range fields {
+		if values := incoming[key]; len(values) == 1 && len(values[0]) <= 128 && !strings.ContainsAny(values[0], "\r\n\x00") {
+			query.Set(key, values[0])
+		}
+	}
 	target.RawQuery = query.Encode()
 	target.ForceQuery = false
 	return target.RequestURI()

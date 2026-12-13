@@ -91,6 +91,10 @@ func (s *Server) exam(w http.ResponseWriter, r *http.Request, u store.User) {
 	s.view(w, r, "exam", Data{Title: "场次详情", View: "exams", User: u, Exam: exam, Progress: progress, CanEnroll: eligible, ReturnTo: examListReturn(r.URL.Query().Get("back"))}, 0)
 }
 func (s *Server) enroll(w http.ResponseWriter, r *http.Request, u store.User) {
+	if s.config.Payments.Mode == "mock" && !s.demoMode() {
+		s.fail(w, r, u, http.StatusServiceUnavailable, "当前未开通支付，暂不接受新报名。")
+		return
+	}
 	if !s.takeSlot(w, r, u, s.bookings, "报名请求较多，请返回场次后重试。") {
 		return
 	}
@@ -122,12 +126,20 @@ func (s *Server) mine(w http.ResponseWriter, r *http.Request, u store.User) {
 	s.view(w, r, "mine", Data{Title: "我的报名", View: "mine", User: u, Mine: rows}, 0)
 }
 func (s *Server) score(w http.ResponseWriter, r *http.Request, u store.User) {
+	if r.Method == http.MethodPost && !s.cookies.Check(w, r) {
+		s.fail(w, r, u, 403, "页面令牌无效。")
+		return
+	}
 	records, err := s.config.Store.Mine(r.Context(), u.ID)
 	if err != nil {
 		s.dbError(w, r, u, err)
 		return
 	}
-	d := Data{Title: "成绩查询", View: "scores", User: u, Mine: records, ExamID: r.URL.Query().Get("exam"), Search: trim(r.URL.Query().Get("no"), 36)}
+	examID, number := r.URL.Query().Get("exam"), ""
+	if r.Method == http.MethodPost {
+		examID, number = r.PostForm.Get("exam"), r.PostForm.Get("no")
+	}
+	d := Data{Title: "成绩查询", View: "scores", User: u, Mine: records, ExamID: examID, Search: trim(number, 36)}
 	if d.ExamID != "" {
 		g, err := s.config.Store.Score(r.Context(), u.ID, d.ExamID, strings.ToUpper(d.Search))
 		if err == nil {
@@ -161,7 +173,7 @@ func (s *Server) qr(w http.ResponseWriter, r *http.Request, u store.User) {
 	if !ok {
 		return
 	}
-	if o.Provider != "wechat" || o.State != "pending" || o.Expires <= time.Now().Unix() || o.CodeURL == "" {
+	if o.Provider != "wechat" || o.State != "pending" || o.Expires <= time.Now().Unix() || !payment.ValidCodeURL(o.CodeURL) {
 		http.NotFound(w, r)
 		return
 	}
@@ -234,7 +246,9 @@ func (s *Server) syncPay(w http.ResponseWriter, r *http.Request, u store.User) {
 }
 func (s *Server) showPaymentError(w http.ResponseWriter, r *http.Request, u store.User, o store.Order, err error, message string) {
 	status := http.StatusBadGateway
-	if errors.Is(err, payment.ErrReview) {
+	if errors.Is(err, store.ErrConflict) || errors.Is(err, payment.ErrMockSignature) {
+		status = http.StatusConflict
+	} else if errors.Is(err, payment.ErrReview) {
 		status = http.StatusConflict
 		message = "付款结果核对中。若已扣款，请勿重复支付，请查询原订单。"
 	} else if errors.Is(err, payment.ErrBusy) || store.IsBusy(err) {
@@ -251,25 +265,6 @@ func (s *Server) showPaymentError(w http.ResponseWriter, r *http.Request, u stor
 		}
 	}
 	s.view(w, r, "pay", Data{Title: "报名缴费", View: "mine", User: u, Order: o, Error: message}, status)
-}
-func (s *Server) mockPay(w http.ResponseWriter, r *http.Request, u store.User) {
-	o, ok := s.paymentOrder(w, r, u)
-	if !ok {
-		return
-	}
-	if r.PostForm.Get("result") == "failure" && o.Provider == "mock" && o.State == "pending" {
-		s.view(w, r, "pay", Data{Title: "报名缴费", View: "mine", User: u, Order: o, Message: "模拟付款失败，报名仍为待缴费。"}, 0)
-		return
-	}
-	if r.PostForm.Get("result") != "success" {
-		s.fail(w, r, u, 400, "演示付款结果无效。")
-		return
-	}
-	if err := s.config.Payments.MockConfirm(r.Context(), o, time.Now()); err != nil {
-		s.fail(w, r, u, 409, "订单无法确认。")
-		return
-	}
-	http.Redirect(w, r, "/student/pay/"+o.ID, 303)
 }
 func (s *Server) admissionTicket(w http.ResponseWriter, r *http.Request, u store.User) {
 	ticket, err := s.config.Store.AdmissionTicket(r.Context(), u.ID, r.PathValue("id"))

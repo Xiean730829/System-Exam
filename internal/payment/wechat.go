@@ -10,9 +10,11 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/Xiean730829/System-Exam/internal/store"
+	"github.com/Xiean730829/System-Exam/internal/urlguard"
 	"github.com/wechatpay-apiv3/wechatpay-go/core"
 	"github.com/wechatpay-apiv3/wechatpay-go/core/auth/verifiers"
 	"github.com/wechatpay-apiv3/wechatpay-go/core/notify"
@@ -30,6 +32,7 @@ var (
 	appID             = regexp.MustCompile("^wx[0-9a-fA-F]{16}$")
 	publicKeyID       = regexp.MustCompile("^PUB_KEY_ID_[0-9A-Za-z]+$")
 	certificateSerial = regexp.MustCompile("^[0-9A-Fa-f]{16,64}$")
+	nativeCodeQuery   = regexp.MustCompile(`^pr=[a-zA-Z0-9._~-]+$`)
 	orderID           = regexp.MustCompile("^EXAM[0-9A-F]{24}$")
 )
 
@@ -45,8 +48,7 @@ func NewWeChat(ctx context.Context, c WeChatConfig) (*WeChat, error) {
 		!publicKeyID.MatchString(c.PublicKeyID) || len(c.APIv3Key) != 32 {
 		return nil, errors.New("请检查商户号、AppID、证书序列号、微信支付公钥 ID 与 32 字节 APIv3 密钥")
 	}
-	u, err := url.Parse(c.NotifyURL)
-	if err != nil || u.Scheme != "https" || u.User != nil || u.Hostname() == "" || u.RawQuery != "" || u.Fragment != "" || u.Path != "/payments/wechat/notify" {
+	if !validNotifyURL(c.NotifyURL) {
 		return nil, errors.New("回调须为 HTTPS 域名下的 /payments/wechat/notify")
 	}
 	privateKey, err := utils.LoadPrivateKeyWithPath(c.PrivateKeyPath)
@@ -72,6 +74,17 @@ func NewWeChat(ctx context.Context, c WeChatConfig) (*WeChat, error) {
 	return &WeChat{native.NativeApiService{Client: client}, handler, c}, nil
 }
 
+func validNotifyURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "https" && urlguard.Authority(u) && u.RawQuery == "" && !u.ForceQuery && !strings.Contains(raw, "#") && u.EscapedPath() == "/payments/wechat/notify"
+}
+
+// ValidCodeURL is checked both at prepay and before rendering a stored code.
+func ValidCodeURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && len(raw) <= 512 && u.Scheme == "weixin" && u.Host == "wxpay" && u.User == nil && u.Opaque == "" && u.EscapedPath() == "/bizpayurl" && !strings.Contains(raw, "#") && nativeCodeQuery.MatchString(u.RawQuery)
+}
+
 func (w *WeChat) Prepay(ctx context.Context, o store.Order) (string, error) {
 	expires := time.Unix(o.Expires, 0).UTC()
 	description := "校园考务-" + o.ExamID
@@ -82,8 +95,7 @@ func (w *WeChat) Prepay(ctx context.Context, o store.Order) (string, error) {
 		return "", gatewayError(err)
 	}
 	code := value(reply.CodeUrl)
-	u, err := url.Parse(code)
-	if err != nil || u.Scheme != "weixin" || u.Host == "" || u.User != nil || len(code) > 512 {
+	if !ValidCodeURL(code) {
 		return "", ErrUnavailable
 	}
 	return code, nil

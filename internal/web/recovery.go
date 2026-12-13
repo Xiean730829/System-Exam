@@ -121,7 +121,7 @@ func (s *Server) requestRecovery(w http.ResponseWriter, r *http.Request) {
 				if err = s.config.Store.SaveReset(ctx, u.ID, hash, issued, issued.Add(auth.ResetLifetime)); err != nil {
 					return
 				}
-				message := "你的考务登录名：" + u.Username + "\r\n\r\n需要设置新密码时，请在 20 分钟内访问以下链接：\r\n" + s.config.Origin + "/reset?token=" + token
+				message := "你的考务登录名：" + u.Username + "\r\n\r\n需要设置新密码时，请在 20 分钟内访问以下链接：\r\n" + s.config.Origin + "/reset#token=" + token
 				if err = sender.send(ctx, u.Email, "System Exam account recovery", message); err != nil {
 					cleanup, release := context.WithTimeout(context.Background(), 2*time.Second)
 					defer release()
@@ -136,7 +136,7 @@ func (s *Server) requestRecovery(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Server) resetPage(w http.ResponseWriter, r *http.Request) {
 	token := r.URL.Query().Get("token")
-	if !auth.ValidToken(token) {
+	if token != "" && !auth.ValidToken(token) {
 		s.fail(w, r, store.User{}, 400, "重置链接无效。")
 		return
 	}

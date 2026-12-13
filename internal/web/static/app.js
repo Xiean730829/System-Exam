@@ -220,3 +220,17 @@ if (permissions && showAccess && typeof permissions.showModal === "function") {
   showAccess.hidden = false;
   showAccess.addEventListener("click", () => permissions.showModal());
 }
+
+// Fragments are not sent to the server or included in HTTP referrers.
+const resetToken = document.querySelector("[data-reset-token]");
+if (resetToken) {
+  const token = new URLSearchParams(location.hash.slice(1)).get("token");
+  if (token && !resetToken.value) resetToken.value = token;
+  history.replaceState(null, "", location.pathname);
+  if (!/^[A-Za-z0-9_-]{43}$/.test(resetToken.value)) {
+    const note = document.createElement("p");
+    note.className = "error";
+    note.textContent = "重置链接不完整，请重新打开邮件中的链接。";
+    resetToken.form.replaceWith(note);
+  }
+}

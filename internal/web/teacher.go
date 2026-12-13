@@ -116,7 +116,11 @@ func (s *Server) teacherScope(w http.ResponseWriter, r *http.Request, u store.Us
 	return d, true
 }
 func (s *Server) teacherEntries(w http.ResponseWriter, r *http.Request, u store.User) {
-	q := r.URL.Query()
+	q, parseErr := url.ParseQuery(r.URL.RawQuery)
+	if parseErr != nil || len(q["exam"]) > 1 || len(q["state"]) > 1 || len(q["export"]) > 1 || len(q["filter"]) > 1 || q.Has("q") {
+		s.fail(w, r, u, 400, "请在考生搜索框中重新提交筛选条件。")
+		return
+	}
 	grades := r.URL.Path == "/teacher/grades"
 	view, title := "teacher-registrations", "报名核验"
 	if grades {
@@ -141,7 +145,13 @@ func (s *Server) teacherEntries(w http.ResponseWriter, r *http.Request, u store.
 	const size = 5
 	d.Page = number(q.Get("page"), 1, 10000, 1)
 	d.Size = size
-	d.Search = trim(q.Get("q"), 100)
+	if q.Has("filter") {
+		d.Search, ok = s.openSearch(r, d.ExamID, q.Get("filter"))
+		if !ok {
+			s.fail(w, r, u, 400, "搜索条件已失效。请返回名单页重新搜索。")
+			return
+		}
+	}
 	d.State = q.Get("state")
 	if d.State != "pending" && d.State != "confirmed" && d.State != "expired" {
 		d.State = ""
@@ -254,7 +264,7 @@ func (s *Server) saveGrade(w http.ResponseWriter, r *http.Request, u store.User)
 	}
 	query := url.Values{"exam": {exam}, "grade": {outcome}}
 	if search := trim(r.PostForm.Get("q"), 100); search != "" {
-		query.Set("q", search)
+		query.Set("filter", s.sealSearch(r, "/teacher/grades", exam, search))
 	}
 	if page := number(r.PostForm.Get("page"), 2, 10000, 0); page != 0 {
 		query.Set("page", strconv.Itoa(page))

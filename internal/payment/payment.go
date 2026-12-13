@@ -32,6 +32,7 @@ const (
 type Service struct {
 	Store    *store.Store
 	Gateway  Gateway
+	mock     *MockGateway
 	Mode     string
 	MaxCents int
 
@@ -63,6 +64,9 @@ func (s *Service) Open(ctx context.Context, o store.Order, now time.Time) error 
 		return ErrUnavailable
 	}
 	if s.Mode == "mock" {
+		if s.mock == nil {
+			return ErrUnavailable
+		}
 		return s.Store.MarkStarted(ctx, o.ID, o.StudentID, now)
 	}
 	if s.Gateway == nil {
@@ -94,15 +98,11 @@ func (s *Service) Open(ctx context.Context, o store.Order, now time.Time) error 
 	return s.Store.SetCode(ctx, o.ID, code)
 }
 
-func (s *Service) MockConfirm(ctx context.Context, o store.Order, now time.Time) error {
-	if s.Mode != "mock" || o.Provider != "mock" || !o.Started || o.Expires <= now.Unix() {
+func (s *Service) Sync(ctx context.Context, o store.Order) error {
+	if o.Provider != s.Mode || (s.Gateway == nil && s.mock == nil) {
 		return ErrUnavailable
 	}
-	return s.Store.Confirm(ctx, store.Receipt{OrderID: o.ID, Provider: "mock", TransactionID: "MOCK-" + o.ID, Currency: "CNY", Amount: o.Fee, PaidAt: now.Unix()})
-}
-
-func (s *Service) Sync(ctx context.Context, o store.Order) error {
-	if s.Gateway == nil || o.Provider != "wechat" || !o.Started || o.State != "pending" {
+	if !o.Started || o.State != "pending" {
 		return nil
 	}
 	if !s.acquire(o.ID, foregroundLimit) {
@@ -121,6 +121,12 @@ func (s *Service) Sync(ctx context.Context, o store.Order) error {
 }
 
 func (s *Service) check(ctx context.Context, o store.Order, now time.Time) (string, error) {
+	if o.Provider == "mock" {
+		return s.checkMock(ctx, o)
+	}
+	if s.Gateway == nil {
+		return "unavailable", ErrUnavailable
+	}
 	state, receipt, err := s.Gateway.Query(ctx, o.ID)
 	if recordErr := s.Store.RecordPaymentCheck(ctx, o.ID, time.Now()); recordErr != nil {
 		return "record_failed", recordErr
@@ -196,7 +202,7 @@ func (s *Service) Run(ctx context.Context, logger *slog.Logger) {
 		if err := s.Store.CloseIdleExpiredOrders(ctx, now); err != nil && ctx.Err() == nil {
 			logger.Warn("本地过期订单清理失败")
 		}
-		if s.Gateway != nil {
+		if s.Gateway != nil || s.mock != nil {
 			s.dispatch(ctx, logger, now, slots, &workers)
 		}
 		select {

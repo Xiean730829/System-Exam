@@ -53,7 +53,7 @@ func (s *Store) DelayPaymentCheck(ctx context.Context, check PaymentCheck) error
 func (s *Store) CloseIdleExpiredOrders(ctx context.Context, now time.Time) error {
 	return s.Transaction(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `SELECT id FROM orders WHERE state='pending' AND expires_at<=?
-			AND (provider='mock' OR gateway_started=0) ORDER BY expires_at,id LIMIT 100`, now.Unix())
+			AND (provider='mock' OR gateway_started=0) AND NOT EXISTS(SELECT 1 FROM mock_charges WHERE order_id=orders.id) ORDER BY expires_at,id LIMIT 100`, now.Unix())
 		if err != nil {
 			return err
 		}

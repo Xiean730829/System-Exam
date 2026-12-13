@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Xiean730829/System-Exam/internal/store"
+	"github.com/Xiean730829/System-Exam/internal/urlguard"
 )
 
 type officialExam struct {
@@ -71,7 +72,7 @@ func (s *Server) officialDestination(w http.ResponseWriter, r *http.Request, u s
 			destination, label = exam.Guide, "查看官方公告"
 		}
 		target, err := url.Parse(destination)
-		if err != nil || target.Scheme != "https" || target.Hostname() == "" || target.Port() != "" || target.User != nil {
+		if err != nil || target.Scheme != "https" || !urlguard.Authority(target) || target.Port() != "" {
 			s.fail(w, r, u, http.StatusServiceUnavailable, "此官网入口暂不可用。")
 			return
 		}

@@ -2,7 +2,8 @@
 {{if .Message}}<p role="status">{{.Message}}</p>{{end}}
 {{if eq .View "reset"}}
 <form class="form-stack" method="post" action="/reset">
- <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="token" value="{{.Token}}">
+ <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="token" value="{{.Token}}" data-reset-token>
+ <noscript><p>请启用 JavaScript 以使用新发送的重置链接。</p></noscript>
  <label>新密码<input name="password" type="password" minlength="12" maxlength="128" autocomplete="new-password" required></label>
  <label>确认新密码<input name="confirm" type="password" minlength="12" maxlength="128" autocomplete="new-password" required></label>
  <button class="btn" type="submit">设置新密码</button>

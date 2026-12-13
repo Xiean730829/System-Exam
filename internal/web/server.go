@@ -2,17 +2,18 @@ package web
 
 import (
 	"bytes"
+	"crypto/cipher"
 	"database/sql"
 	"embed"
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"github.com/Xiean730829/System-Exam/internal/urlguard"
 	"html/template"
 	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
-	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -41,6 +42,7 @@ type Config struct {
 	Logger             *slog.Logger
 }
 type Server struct {
+	searchCipher          cipher.AEAD
 	config                Config
 	cookies               auth.Cookies
 	host                  string
@@ -49,12 +51,13 @@ type Server struct {
 	loginSources          auth.BurstLimiter
 	loginCapacityRejected atomic.Uint64
 	dummyHash             string
-	publishKey            string
+	publishKey, mockKey   string
 	authWork              chan struct{}
 	bookings              chan struct{}
 	callbacks             chan struct{}
 }
 type Data struct {
+	MockIntents                                                                                        map[string]string
 	Access                                                                                             store.ExamAccessSummary
 	ClassSummary                                                                                       store.ClassReport
 	Title, View, CSRF, Message, Error, Region, Venue, Month, Search, ExamID, ClassID, ClassName, State string
@@ -96,9 +99,8 @@ func New(c Config) (http.Handler, error) {
 	if c.limitClock == nil {
 		c.limitClock = time.Now
 	}
-	parsed, err := url.Parse(c.Origin)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil ||
-		parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
+	parsed, valid := urlguard.Origin(c.Origin)
+	if !valid {
 		return nil, errors.New("EXAM_ORIGIN 必须为无路径的完整站点 Origin")
 	}
 	if parsed.Scheme == "http" && !net.ParseIP(parsed.Hostname()).IsLoopback() {
@@ -107,7 +109,12 @@ func New(c Config) (http.Handler, error) {
 	if c.Demo && (parsed.Scheme != "http" || c.TrustProxy) {
 		return nil, errors.New("演示账号仅允许本机直连 HTTP")
 	}
-	s := &Server{config: c, cookies: auth.Cookies{Secure: parsed.Scheme == "https", Origin: c.Origin}, host: parsed.Host, template: map[string]*template.Template{}, publishKey: auth.Token(), authWork: make(chan struct{}, 6), bookings: make(chan struct{}, 24), callbacks: make(chan struct{}, 12)}
+	s := &Server{config: c, cookies: auth.Cookies{Secure: parsed.Scheme == "https", Origin: c.Origin}, host: parsed.Host, template: map[string]*template.Template{}, publishKey: auth.Token(), mockKey: auth.Token(), authWork: make(chan struct{}, 6), bookings: make(chan struct{}, 24), callbacks: make(chan struct{}, 12)}
+	var err error
+	s.searchCipher, err = newSearchCipher()
+	if err != nil {
+		return nil, err
+	}
 	s.dummyHash, err = auth.HashPassword(auth.Token())
 	if err != nil {
 		return nil, err
@@ -193,6 +200,7 @@ func New(c Config) (http.Handler, error) {
 	mux.HandleFunc("GET /student/registrations", s.protect("student", s.mine))
 	mux.HandleFunc("GET /student/registrations/{id}/ticket", s.protect("student", s.admissionTicket))
 	mux.HandleFunc("GET /student/scores", s.protect("student", s.score))
+	mux.HandleFunc("POST /student/scores", s.protect("student", s.score))
 	mux.HandleFunc("GET /student/external", s.protect("student", s.external))
 	mux.HandleFunc("GET /student/external/{exam}/{action}", s.protect("student", s.officialDestination))
 	mux.HandleFunc("GET /student/pay/{id}", s.protect("student", s.payPage))
@@ -201,7 +209,7 @@ func New(c Config) (http.Handler, error) {
 	mux.HandleFunc("POST /student/pay/{id}/open", s.protect("student", s.openPay))
 	mux.HandleFunc("POST /student/pay/{id}/release", s.protect("student", s.releaseSeat))
 	mux.HandleFunc("POST /student/pay/{id}/sync", s.protect("student", s.syncPay))
-	if c.Payments.Mode == "mock" {
+	if s.demoMode() {
 		mux.HandleFunc("POST /student/pay/{id}/mock", s.protect("student", s.mockPay))
 	}
 	if c.Payments.Gateway != nil {
@@ -209,6 +217,8 @@ func New(c Config) (http.Handler, error) {
 	}
 	mux.HandleFunc("GET /teacher/exams", s.protect("teacher", s.teacherExams))
 	mux.HandleFunc("POST /teacher/exams", s.protect("teacher", s.createExam))
+	mux.HandleFunc("POST /teacher/registrations/search", s.protect("teacher", s.searchEntries))
+	mux.HandleFunc("POST /teacher/grades/search", s.protect("teacher", s.searchEntries))
 	mux.HandleFunc("GET /teacher/registrations", s.protect("teacher", s.teacherEntries))
 	mux.HandleFunc("GET /teacher/grades", s.protect("teacher", s.teacherEntries))
 	mux.HandleFunc("POST /teacher/grades", s.protect("teacher", s.saveGrade))
@@ -229,15 +239,25 @@ func (s *Server) headers(next http.Handler) http.Handler {
 		// Keep the origin on same-site form POSTs while omitting paths and reset tokens.
 		w.Header().Set("Referrer-Policy", "strict-origin")
 		w.Header().Set("Cache-Control", "no-store")
+		if strings.HasPrefix(r.URL.Path, "/student/pay/") || r.URL.Path == "/payments/wechat/notify" {
+			if r.URL.RawQuery != "" || r.URL.ForceQuery || r.URL.EscapedPath() != r.URL.Path {
+				http.Error(w, "缴费地址不能携带额外参数或编码路径", http.StatusBadRequest)
+				return
+			}
+		}
 		secure := s.secureTransport(r)
 		if secure {
 			w.Header().Set("Strict-Transport-Security", "max-age=31536000")
 		}
-		if r.Host != s.host && !(r.URL.Path == "/payments/wechat/notify" && r.Host == s.config.NotifyHost) {
+		notify := r.URL.Path == "/payments/wechat/notify" && s.config.NotifyHost != ""
+		expectedHost := s.host
+		if notify {
+			expectedHost = s.config.NotifyHost
+		}
+		if r.Host != expectedHost {
 			http.Error(w, "站点地址不匹配", http.StatusMisdirectedRequest)
 			return
 		}
-		notify := r.URL.Path == "/payments/wechat/notify" && s.config.NotifyHost != ""
 		if (s.cookies.Secure || notify) && !secure {
 			http.Error(w, "请通过 HTTPS 入口访问", http.StatusBadRequest)
 			return
@@ -253,6 +273,9 @@ func (s *Server) view(w http.ResponseWriter, r *http.Request, page string, d Dat
 	d.Secure = s.cookies.Secure
 	if d.Now == 0 {
 		d.Now = time.Now().Unix()
+	}
+	if page == "pay" && d.Demo && d.Order.Provider == "mock" && d.Order.Started && d.Order.State == "pending" && !d.Order.MockRecorded && d.Order.Expires > d.Now {
+		d.MockIntents = s.mockIntents(r, d.Order, d.Now)
 	}
 	var body bytes.Buffer
 	name := "layout"

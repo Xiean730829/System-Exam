@@ -22,6 +22,7 @@ import (
 	"github.com/Xiean730829/System-Exam/internal/auth"
 	"github.com/Xiean730829/System-Exam/internal/payment"
 	"github.com/Xiean730829/System-Exam/internal/store"
+	"github.com/Xiean730829/System-Exam/internal/urlguard"
 	"github.com/Xiean730829/System-Exam/internal/web"
 )
 
@@ -97,8 +98,8 @@ func run(logger *slog.Logger) error {
 		return errors.New("EXAM_ADDR 必须绑定回环地址，例如 127.0.0.1:8080")
 	}
 	origin := env("EXAM_ORIGIN", "http://"+address)
-	parsed, err := url.Parse(origin)
-	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+	parsed, valid := urlguard.Origin(origin)
+	if !valid {
 		return errors.New("EXAM_ORIGIN 必须为无路径的站点 Origin")
 	}
 	if mode == "wechat" && parsed.Scheme != "https" {
@@ -159,6 +160,12 @@ func run(logger *slog.Logger) error {
 		}
 	}
 	p := &payment.Service{Store: db, Mode: mode, MaxCents: 100000}
+	if *demo {
+		if err = p.StartDemo(); err != nil {
+			return fmt.Errorf("无法启动本机模拟支付网关: %w", err)
+		}
+		defer p.StopDemo()
+	}
 	var notifyHost string
 	if mode == "wechat" {
 		p.MaxCents, err = strconv.Atoi(env("EXAM_REAL_MAX_CENTS", "100"))

@@ -14,15 +14,15 @@ type Order struct {
 	StudentID                                                             int64
 	Fee                                                                   int
 	Expires, Created, PaidAt, LastChecked, ClosedAt                       int64
-	Started                                                               bool
+	Started, MockRecorded                                                 bool
 }
 
-const orderFields = "o.id,r.id,e.id,e.title,o.provider,o.state,COALESCE(o.code_url,''),COALESCE(o.external_id,''),r.student_id,o.fee_cents,o.expires_at,o.created_at,o.gateway_started,COALESCE(o.paid_at,0),COALESCE((SELECT last_checked_at FROM payment_activity WHERE order_id=o.id),0),COALESCE((SELECT closed_at FROM payment_activity WHERE order_id=o.id),0)"
+const orderFields = "o.id,r.id,e.id,e.title,o.provider,o.state,COALESCE(o.code_url,''),COALESCE(o.external_id,''),r.student_id,o.fee_cents,o.expires_at,o.created_at,o.gateway_started,COALESCE(o.paid_at,0),COALESCE((SELECT last_checked_at FROM payment_activity WHERE order_id=o.id),0),COALESCE((SELECT closed_at FROM payment_activity WHERE order_id=o.id),0),EXISTS(SELECT 1 FROM mock_charges WHERE order_id=o.id)"
 const fromOrder = " FROM orders o JOIN registrations r ON r.id=o.registration_id JOIN exams e ON e.id=r.exam_id "
 
 func scanOrder(row interface{ Scan(...any) error }) (Order, error) {
 	var o Order
-	err := row.Scan(&o.ID, &o.Registration, &o.ExamID, &o.Title, &o.Provider, &o.State, &o.CodeURL, &o.ExternalID, &o.StudentID, &o.Fee, &o.Expires, &o.Created, &o.Started, &o.PaidAt, &o.LastChecked, &o.ClosedAt)
+	err := row.Scan(&o.ID, &o.Registration, &o.ExamID, &o.Title, &o.Provider, &o.State, &o.CodeURL, &o.ExternalID, &o.StudentID, &o.Fee, &o.Expires, &o.Created, &o.Started, &o.PaidAt, &o.LastChecked, &o.ClosedAt, &o.MockRecorded)
 	return o, err
 }
 func (s *Store) Order(ctx context.Context, owner int64, id string) (Order, error) {
@@ -175,7 +175,7 @@ func (s *Store) Close(ctx context.Context, id string) error {
 
 func closePendingOrder(ctx context.Context, tx *sql.Tx, id string) error {
 	var registration string
-	err := tx.QueryRowContext(ctx, "UPDATE orders SET state='closed',code_url=NULL WHERE id=? AND state='pending' RETURNING registration_id", id).Scan(&registration)
+	err := tx.QueryRowContext(ctx, "UPDATE orders SET state='closed',code_url=NULL WHERE id=? AND state='pending' AND NOT EXISTS(SELECT 1 FROM mock_charges WHERE order_id=orders.id) RETURNING registration_id", id).Scan(&registration)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -198,7 +198,7 @@ type Registration struct {
 }
 
 func (s *Store) Mine(ctx context.Context, student int64) ([]Registration, error) {
-	rows, err := s.QueryContext(ctx, "SELECT r.id,e.id,e.title,r.state,COALESCE(o.id,''),e.region,e.venue,e.starts_at,COALESCE(e.published_at,0),COALESCE(o.expires_at,0),e.fee_cents,COALESCE(o.provider='wechat' AND o.gateway_started=1 AND o.code_url IS NULL,0) FROM registrations r JOIN exams e ON r.exam_id=e.id LEFT JOIN orders o ON o.registration_id=r.id AND o.state IN ('pending','paid') WHERE r.student_id=? ORDER BY r.created_at DESC,r.id", student)
+	rows, err := s.QueryContext(ctx, "SELECT r.id,e.id,e.title,r.state,COALESCE(o.id,''),e.region,e.venue,e.starts_at,COALESCE(e.published_at,0),COALESCE(o.expires_at,0),e.fee_cents,COALESCE(o.provider='wechat' AND o.gateway_started=1 AND o.code_url IS NULL,0) OR EXISTS(SELECT 1 FROM mock_charges WHERE order_id=o.id) FROM registrations r JOIN exams e ON r.exam_id=e.id LEFT JOIN orders o ON o.registration_id=r.id AND o.state IN ('pending','paid') WHERE r.student_id=? ORDER BY r.created_at DESC,r.id", student)
 	if err != nil {
 		return nil, err
 	}
