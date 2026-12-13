@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -22,8 +23,13 @@ func (s *Server) teacherExams(w http.ResponseWriter, r *http.Request, u store.Us
 		s.dbError(w, r, u, err)
 		return
 	}
+	classes, err := s.config.Store.Classes(r.Context(), u.ID)
+	if err != nil {
+		s.dbError(w, r, u, err)
+		return
+	}
 	pages, prev, next := pageLinks(r, count, page, size)
-	s.view(w, r, "teacher", Data{Title: "场次管理", View: "teacher-exams", User: u, Exams: exams, Page: page, Pages: pages, Previous: prev, Next: next, Count: count, Size: size}, 0)
+	s.view(w, r, "teacher", Data{Classes: classes, Title: "场次管理", View: "teacher-exams", User: u, Exams: exams, Page: page, Pages: pages, Previous: prev, Next: next, Count: count, Size: size}, 0)
 }
 
 var currency = regexp.MustCompile("^[0-9]{1,4}(\\.[0-9]{1,2})?$")
@@ -55,12 +61,23 @@ func (s *Server) createExam(w http.ResponseWriter, r *http.Request, u store.User
 		Venue: trim(r.PostForm.Get("venue"), 90), Room: trim(r.PostForm.Get("room"), 90),
 		Opens: parse("opens"), Closes: parse("closes"), Starts: parse("starts"), Ends: parse("ends"),
 		Capacity: number(r.PostForm.Get("capacity"), 1, 500, 0), Fee: cents(r.PostForm.Get("fee"))}
+	if raw := r.PostForm.Get("class"); raw != "" {
+		classID, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || classID <= 0 {
+			s.fail(w, r, u, http.StatusBadRequest, "请选择有效的报名班级。")
+			return
+		}
+		e.ClassID = classID
+	}
 	if e.Title == "" || e.Region == "" || e.Venue == "" || e.Room == "" || e.Opens <= 0 || e.Opens >= e.Closes || e.Closes > e.Starts ||
 		e.Starts >= e.Ends || e.Ends <= time.Now().Unix() || e.Capacity == 0 || e.Fee < 1 || e.Fee > s.config.Payments.MaxCents {
 		s.fail(w, r, u, 400, fmt.Sprintf("请核对报名、考试时间、考点、人数和费用。单笔费用上限为 ¥%.2f。", float64(s.config.Payments.MaxCents)/100))
 		return
 	}
-	if err := s.config.Store.CreateExam(r.Context(), u.ID, e); err != nil {
+	if err := s.config.Store.CreateExam(r.Context(), u.ID, e); errors.Is(err, store.ErrExamScope) {
+		s.fail(w, r, u, http.StatusForbidden, "报名范围必须选择你管理的班级。")
+		return
+	} else if err != nil {
 		s.dbError(w, r, u, err)
 		return
 	}
@@ -189,20 +206,7 @@ func (s *Server) saveGrade(w http.ResponseWriter, r *http.Request, u store.User)
 		s.dbError(w, r, u, err)
 		return
 	}
-	http.Redirect(w, r, "/teacher/grades?exam="+exam, 303)
-}
-func (s *Server) publish(w http.ResponseWriter, r *http.Request, u store.User) {
-	exam := r.PostForm.Get("exam")
-	err := s.config.Store.Publish(r.Context(), u.ID, exam, time.Now())
-	if errors.Is(err, sql.ErrNoRows) {
-		s.fail(w, r, u, 409, "发布前需要考试结束、缴费状态已核对，且所有已缴费考生成绩均已录入。")
-		return
-	}
-	if err != nil {
-		s.dbError(w, r, u, err)
-		return
-	}
-	http.Redirect(w, r, "/teacher/grades?exam="+exam, 303)
+	http.Redirect(w, r, "/teacher/grades?exam="+url.QueryEscape(exam), 303)
 }
 func (s *Server) classScope(w http.ResponseWriter, r *http.Request, u store.User, view, title string) (Data, bool) {
 	d, ok := s.teacherScope(w, r, u, view, title)

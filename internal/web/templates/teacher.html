@@ -9,9 +9,10 @@
 <label>考试名称<input name="title" maxlength="36" required></label><label>报考地区<input name="region" maxlength="20" placeholder="如 潍坊市" required></label><label>考点<input name="venue" maxlength="30" required></label><label>考场<input name="room" maxlength="30" required></label>
 <label>报名开始<input type="datetime-local" name="opens" required></label><label>报名截止<input type="datetime-local" name="closes" required></label><label>考试开始<input type="datetime-local" name="starts" required></label><label>考试结束<input type="datetime-local" name="ends" required></label>
 <label>考位数<input type="number" name="capacity" min="1" max="500" value="20" required></label><label>报名费（元）<input type="number" name="fee" min="0.01" max="1000" step="0.01" required></label>
+<label>报名范围<select name="class"><option value="">全部学生</option>{{range .Classes}}<option value="{{.ID}}">仅 {{.Name}}</option>{{end}}</select></label>
 <div class="actions"><button class="btn">创建场次</button><span class="note">时间使用北京时间。</span></div></form></details>
 <section class="panel pad"><div class="table-scroll"><table><thead><tr><th>考试</th><th>考试开始</th><th>地区与考点</th><th>报名状态</th><th>剩余考位</th><th>操作</th></tr></thead><tbody>
-{{range .Exams}}<tr><td>{{.Title}}<small>{{.ID}}</small></td><td>{{dateTime .Starts}}</td><td>{{.Region}} · {{.Venue}}</td><td><span class="badge">{{examStatus . $.Now}}</span></td><td>{{.Remaining}} / {{.Capacity}}</td><td><a class="btn secondary" href="/teacher/registrations?exam={{.ID}}">报名核验</a></td></tr>{{else}}<tr><td colspan="6">暂无场次</td></tr>{{end}}</tbody></table></div>{{template "pager" .}}</section>
+{{range .Exams}}<tr><td>{{.Title}}<small>{{.ID}}{{if .ClassName}} · 仅 {{.ClassName}}{{end}}</small></td><td>{{dateTime .Starts}}</td><td>{{.Region}} · {{.Venue}}</td><td><span class="badge">{{examStatus . $.Now}}</span></td><td>{{.Remaining}} / {{.Capacity}}</td><td><a class="btn secondary" href="/teacher/registrations?exam={{.ID}}">报名核验</a></td></tr>{{else}}<tr><td colspan="6">暂无场次</td></tr>{{end}}</tbody></table></div>{{template "pager" .}}</section>
 
 {{else if or (eq .View "teacher-registrations") (eq .View "teacher-grades")}}
 {{if .ExamID}}
@@ -23,8 +24,8 @@
 <section class="panel pad">
 {{if eq .View "teacher-grades"}}
  <div class="panel-title"><h2>成绩名单</h2>
- {{if .Exam.Published}}<span class="badge">已发布</span>
- {{else}}<form action="/teacher/publish" method="post"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="exam" value="{{.ExamID}}"><button type="submit" class="btn" {{if not .CanPublish}}disabled{{end}}>发布成绩</button></form>{{end}}</div>
+ <div class="actions">{{if .Exam.Published}}<span class="badge">已发布</span><a class="btn secondary" href="/teacher/grade-review?exam={{.ExamID}}">发布记录</a>
+ {{else}}<a class="btn {{if not .CanPublish}}secondary{{end}}" href="/teacher/grade-review?exam={{.ExamID}}">核对与发布</a>{{end}}</div></div>
  {{if and (not .Exam.Published) (gt .Outstanding 0)}}<p class="note">待录入 {{.Outstanding}} 人。</p>{{end}}{{if and (not .Exam.Published) (gt .Summary.Registered .Summary.Confirmed) (le .Exam.Ends .Now)}}<p class="note">仍有待核对的缴费订单，处理后可发布成绩。</p>{{end}}
 {{else}}<div class="panel-title"><h2>报名记录</h2><a class="btn secondary" href="/teacher/grades?exam={{.ExamID}}">查看该场成绩</a></div>{{end}}
 <div class="table-scroll"><table><thead><tr><th>考生</th><th>学号</th><th>报名编号</th><th>{{if eq .View "teacher-grades"}}成绩{{else}}缴费状态{{end}}</th><th>{{if eq .View "teacher-grades"}}操作{{else}}订单金额{{end}}</th></tr></thead><tbody>

@@ -1,4 +1,15 @@
-{{define "body"}}<header class="section-heading"><div><h1>我的报名</h1><p class="note">查看报名编号、缴费状态和考试场次。</p></div><a class="btn secondary" href="/student/exams">浏览考试</a></header>
-<section class="panel pad"><div class="table-scroll"><table><thead><tr><th>考试</th><th>报名编号</th><th>考试时间</th><th>考点</th><th>状态</th><th>操作</th></tr></thead><tbody>
-{{range .Mine}}<tr><td>{{.Title}}</td><td>{{.ID}}</td><td>{{dateTime .Starts}}</td><td>{{.Venue}}</td><td><span class="badge">{{status .State}}</span></td><td>{{if .OrderID}}<a href="/student/pay/{{.OrderID}}" class="btn secondary">{{if eq .State "pending"}}去缴费{{else}}查看订单{{end}}</a>{{else}}<a href="/student/exams/{{.ExamID}}" class="btn secondary">查看场次</a>{{end}}</td></tr>{{else}}<tr><td colspan="6">暂无报名记录</td></tr>{{end}}
-</tbody></table></div></section>{{end}}
+{{define "body"}}
+<header class="section-heading"><div><h1>我的报名</h1><p class="note">查看缴费、准考凭证和成绩的当前状态。</p></div><a class="btn secondary" href="/student/exams">浏览考试</a></header>
+<section class="panel pad registration-list"><table class="registration-table" role="table" aria-label="我的报名记录"><thead role="rowgroup"><tr role="row"><th role="columnheader">考试</th><th role="columnheader">考试时间</th><th role="columnheader">考点</th><th role="columnheader">状态</th><th role="columnheader">下一步</th></tr></thead><tbody role="rowgroup">
+{{range .Mine}}<tr role="row">
+ <td role="cell" class="registration-name"><strong>{{.Title}}</strong><small>{{.ID}}</small></td><td role="cell" class="registration-time"><span aria-hidden="true" class="registration-label">时间</span>{{dateTime .Starts}}</td><td role="cell" class="registration-venue"><span aria-hidden="true" class="registration-label">考点</span>{{.Venue}}</td><td role="cell" class="registration-state"><span class="badge registration-{{.State}}">{{if eq .State "confirmed"}}报名已确认{{else if and (eq .State "pending") (le .Expires $.Now)}}待核对{{else}}{{status .State}}{{end}}</span></td>
+ <td role="cell" class="registration-actions"><div class="actions">
+   {{if and (eq .State "pending") .OrderID}}<a href="/student/pay/{{.OrderID}}" class="btn">{{if le .Expires $.Now}}查看订单{{else}}继续缴费{{end}}</a>
+   {{else if eq .State "confirmed"}}
+   <a href="/student/registrations/{{.ID}}/ticket" class="btn secondary">准考凭证</a>
+   {{if .Published}}<a href="/student/scores?exam={{.ExamID}}" class="btn secondary">查成绩</a>{{end}}
+   {{if .OrderID}}<a href="/student/pay/{{.OrderID}}" class="text-button">订单</a>{{end}}
+   {{else}}<a href="/student/exams/{{.ExamID}}" class="btn secondary">查看场次</a>{{end}}
+ </div></td>
+</tr>{{else}}<tr role="row"><td role="cell" class="registration-name" colspan="5">暂无报名记录。</td></tr>{{end}}
+</tbody></table></section>{{end}}

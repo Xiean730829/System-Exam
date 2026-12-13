@@ -32,7 +32,7 @@ func NewMailer(address, user, password, from string) (*Mailer, error) {
 	}
 	return &Mailer{address, user, password, from, make(chan struct{}, 2)}, nil
 }
-func (m *Mailer) send(ctx context.Context, to, message string) error {
+func (m *Mailer) send(ctx context.Context, to, subject, message string) error {
 	recipient, err := mail.ParseAddress(to)
 	if err != nil || recipient.Address != to || strings.ContainsAny(to, "\r\n") {
 		return errors.New("收件地址无效")
@@ -76,25 +76,31 @@ func (m *Mailer) send(ctx context.Context, to, message string) error {
 	if err != nil {
 		return err
 	}
-	if _, err = fmt.Fprintf(body, "From: %s\r\nTo: %s\r\nSubject: System Exam account recovery\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n%s\r\n", m.From, to, message); err != nil {
+	if _, err = fmt.Fprintf(body, "From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n%s\r\n", m.From, to, subject, message); err != nil {
 		return err
 	}
 	if err = body.Close(); err != nil {
 		return err
 	}
-	return client.Quit()
+	// DATA was accepted; a lost QUIT reply cannot undo the delivery.
+	_ = client.Quit()
+	return nil
 }
 func (s *Server) recovery(w http.ResponseWriter, r *http.Request) {
-	s.view(w, r, "recovery", Data{Title: "账号找回", View: "recovery"}, 0)
+	s.view(w, r, "recovery", Data{Title: "账号找回", View: "recovery", RecoveryEnabled: s.config.Mail != nil}, 0)
 }
 func (s *Server) requestRecovery(w http.ResponseWriter, r *http.Request) {
 	if !s.cookies.Check(w, r) {
 		s.fail(w, r, store.User{}, 403, "页面令牌无效。")
 		return
 	}
+	if s.config.Mail == nil {
+		s.recovery(w, r)
+		return
+	}
 	now := time.Now()
 	email := strings.ToLower(trim(r.PostForm.Get("email"), 254))
-	if !s.limiter.Allow("recover-ip:"+ip(r), 8, 15*time.Minute, now) {
+	if !s.limiter.Allow("recover-ip:"+s.clientIP(r), 8, 15*time.Minute, now) {
 		s.fail(w, r, store.User{}, 429, "请求频繁，请稍后重试。")
 		return
 	}
@@ -110,18 +116,23 @@ func (s *Server) requestRecovery(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				token := auth.Token()
-				if err = s.config.Store.SaveReset(ctx, u.ID, auth.TokenHash(token), time.Now().Add(auth.ResetLifetime)); err != nil {
+				hash := auth.TokenHash(token)
+				issued := time.Now()
+				if err = s.config.Store.SaveReset(ctx, u.ID, hash, issued, issued.Add(auth.ResetLifetime)); err != nil {
 					return
 				}
 				message := "你的考务登录名：" + u.Username + "\r\n\r\n需要设置新密码时，请在 20 分钟内访问以下链接：\r\n" + s.config.Origin + "/reset?token=" + token
-				if err = sender.send(ctx, u.Email, message); err != nil {
+				if err = sender.send(ctx, u.Email, "System Exam account recovery", message); err != nil {
+					cleanup, release := context.WithTimeout(context.Background(), 2*time.Second)
+					defer release()
+					_ = s.config.Store.RevokeResetToken(cleanup, hash)
 					s.config.Logger.Warn("恢复邮件发送失败")
 				}
 			}()
 		default:
 		}
 	}
-	s.view(w, r, "recovery", Data{Title: "账号找回", View: "recovery", Message: "如果邮箱对应已开通的账号且邮件服务可用，将发送登录名和一次性重置链接。"}, 0)
+	s.view(w, r, "recovery", Data{Title: "账号找回", View: "recovery", RecoveryEnabled: true, Message: "如果邮箱对应已开通的账号且邮件服务可用，将发送登录名和一次性重置链接。"}, 0)
 }
 func (s *Server) resetPage(w http.ResponseWriter, r *http.Request) {
 	token := r.URL.Query().Get("token")
@@ -137,7 +148,7 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now()
-	if !s.limiter.Allow("reset:"+ip(r), 8, 15*time.Minute, now) {
+	if !s.limiter.Allow("reset:"+s.clientIP(r), 8, 15*time.Minute, now) {
 		s.fail(w, r, store.User{}, 429, "请求频繁，请稍后重试。")
 		return
 	}
@@ -146,9 +157,13 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, store.User{}, 400, "链接或密码格式无效，两次密码须相同且长度为 12–128 字节。")
 		return
 	}
+	if !s.takeSlot(w, r, store.User{}, s.authWork, "账号服务繁忙，请稍后重试。") {
+		return
+	}
+	defer func() { <-s.authWork }()
 	hash, err := auth.HashPassword(password)
 	if err == nil {
-		err = s.config.Store.Reset(r.Context(), auth.TokenHash(token), hash, now)
+		err = s.config.Store.Reset(r.Context(), auth.TokenHash(token), hash, time.Now())
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		s.fail(w, r, store.User{}, 400, "链接已使用或已失效。")
@@ -159,5 +174,6 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.cookies.Set(w, "session", "", -1)
-	http.Redirect(w, r, "/login", 303)
+	s.cookies.Set(w, "csrf", "", -1)
+	http.Redirect(w, r, "/login?password=changed", http.StatusSeeOther)
 }

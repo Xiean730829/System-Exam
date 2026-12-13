@@ -1,0 +1,21 @@
+{{define "body"}}
+<header class="section-heading"><div><h1>账号安全</h1><p class="note">{{.User.Name}} · {{.User.Username}}</p></div><a class="btn secondary" href="/">返回工作台</a></header>
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+{{if .Message}}<p class="success" role="status">{{.Message}}</p>{{end}}
+<div class="account-grid">
+ <section class="panel pad"><h2>修改密码</h2><p class="note">修改后所有设备都需要重新登录。</p>
+  <form class="form-stack" action="/account/password" method="post">
+   <input type="hidden" name="csrf" value="{{.CSRF}}">
+   <label>当前密码<input name="current" type="password" autocomplete="current-password" required></label>
+   <label>新密码<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></label>
+   <label>确认新密码<input name="confirm" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></label>
+   <button class="btn">保存新密码</button>
+  </form>
+ </section>
+ <section class="panel pad"><h2>管理登录会话</h2><p class="note">在共享电脑登录过时，可以退出其他会话，保留当前登录。</p>
+  <form action="/account/sessions" method="post">
+   <input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn secondary">退出其他会话</button>
+  </form>
+ </section>
+</div>
+{{end}}

@@ -18,12 +18,17 @@ import (
 const iterations = 600000
 const SessionLifetime = 12 * time.Hour
 const ResetLifetime = 20 * time.Minute
+const DemoAdminPassword = "admin123"
 
 func PasswordOK(password string) bool { return len(password) >= 12 && len(password) <= 128 }
 func HashPassword(password string) (string, error) {
 	if !PasswordOK(password) {
 		return "", errors.New("密码须为 12–128 字节")
 	}
+	return hashPassword(password)
+}
+func HashDemoAdminPassword() (string, error) { return hashPassword(DemoAdminPassword) }
+func hashPassword(password string) (string, error) {
 	var salt [16]byte
 	rand.Read(salt[:])
 	key, err := pbkdf2.Key(sha256.New, password, salt[:], iterations, 32)
@@ -33,9 +38,12 @@ func HashPassword(password string) (string, error) {
 	return "pbkdf2-sha256$" + strconv.Itoa(iterations) + "$" + hex.EncodeToString(salt[:]) + "$" + hex.EncodeToString(key), nil
 }
 func VerifyPassword(password, hash string) bool {
-	if !PasswordOK(password) {
-		return false
-	}
+	return PasswordOK(password) && verifyPassword(password, hash)
+}
+func VerifyDemoAdminPassword(password, hash string) bool {
+	return password == DemoAdminPassword && verifyPassword(password, hash)
+}
+func verifyPassword(password, hash string) bool {
 	chunks := strings.Split(hash, "$")
 	if len(chunks) != 4 || chunks[0] != "pbkdf2-sha256" || chunks[1] != strconv.Itoa(iterations) {
 		return false

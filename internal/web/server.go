@@ -31,19 +31,22 @@ var studentNumber = regexp.MustCompile("^[0-9A-Za-z-]{3,24}$")
 
 type Config struct {
 	Origin, NotifyHost string
-	Demo               bool
+	Demo, TrustProxy   bool
 	Store              *store.Store
 	Payments           *payment.Service
 	Mail               *Mailer
 	Logger             *slog.Logger
 }
 type Server struct {
-	config    Config
-	cookies   auth.Cookies
-	host      string
-	template  map[string]*template.Template
-	limiter   auth.Limiter
-	dummyHash string
+	config     Config
+	cookies    auth.Cookies
+	host       string
+	template   map[string]*template.Template
+	limiter    auth.Limiter
+	dummyHash  string
+	publishKey string
+	authWork   chan struct{}
+	bookings   chan struct{}
 }
 type Data struct {
 	Title, View, CSRF, Message, Error, Region, Venue, Month, Search, ExamID, ClassID, ClassName, State string
@@ -65,6 +68,17 @@ type Data struct {
 	Summary                                                                                            store.ExamReport
 	Outstanding                                                                                        int
 	Token                                                                                              string
+	OfficialExams                                                                                      []officialExam
+	Official                                                                                           officialExam
+	Destination, DestinationHost, DestinationLabel                                                     string
+	Ticket                                                                                             *store.AdmissionTicket
+	Progress                                                                                           map[string]store.ExamProgress
+	CanEnroll                                                                                          bool
+	GradeAudit                                                                                         []store.GradeEvent
+	GradeRelease                                                                                       store.GradeRelease
+	ReviewToken                                                                                        string
+	Email, Username, DisplayName, DemoCode                                                             string
+	RegistrationAvailable, VerifyEmail, RecoveryEnabled                                                bool
 }
 type action func(http.ResponseWriter, *http.Request, store.User)
 
@@ -74,7 +88,7 @@ func New(c Config) (http.Handler, error) {
 		parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
 		return nil, errors.New("EXAM_ORIGIN 必须为无路径的完整站点 Origin")
 	}
-	s := &Server{config: c, cookies: auth.Cookies{Secure: parsed.Scheme == "https", Origin: c.Origin}, host: parsed.Host, template: map[string]*template.Template{}}
+	s := &Server{config: c, cookies: auth.Cookies{Secure: parsed.Scheme == "https", Origin: c.Origin}, host: parsed.Host, template: map[string]*template.Template{}, publishKey: auth.Token(), authWork: make(chan struct{}, 6), bookings: make(chan struct{}, 24)}
 	s.dummyHash, err = auth.HashPassword(auth.Token())
 	if err != nil {
 		return nil, err
@@ -83,6 +97,9 @@ func New(c Config) (http.Handler, error) {
 	base, err := template.New("layout.html").Funcs(template.FuncMap{
 		"date":     func(t int64) string { return time.Unix(t, 0).In(zone).Format("01 月 02 日") },
 		"dateTime": func(t int64) string { return time.Unix(t, 0).In(zone).Format("01-02 15:04") },
+		"dateISO":  func(t int64) string { return time.Unix(t, 0).In(zone).Format("2006-01-02") },
+		"day":      func(t int64) string { return time.Unix(t, 0).In(zone).Format("02") },
+		"month":    func(t int64) string { return time.Unix(t, 0).In(zone).Format("01") },
 		"clock":    func(t int64) string { return time.Unix(t, 0).In(zone).Format("15:04") },
 		"money":    money,
 		"status":   registrationStatus,
@@ -104,12 +121,15 @@ func New(c Config) (http.Handler, error) {
 			}
 			return make([]int, size-length)
 		},
-		"lenRoster": func(r store.ClassReport) int { return r.Size - r.Registered },
+		"lenRoster":  func(r store.ClassReport) int { return r.Size - r.Registered },
+		"examTheme":  examThemeFor,
+		"categories": func() []string { return []string{"语言", "计算机", "职业资格"} },
+		"fullDate":   func(t int64) string { return time.Unix(t, 0).In(zone).Format("2006-01-02 15:04") },
 	}).ParseFS(assets, "templates/layout.html")
 	if err != nil {
 		return nil, err
 	}
-	for _, page := range []string{"login", "recovery", "exams", "exam", "mine", "pay", "scores", "external", "teacher", "error"} {
+	for _, page := range []string{"login", "register", "recovery", "exams", "exam", "mine", "pay", "scores", "external", "external-confirm", "ticket", "teacher", "grade-review", "account", "error"} {
 		t, err := base.Clone()
 		if err != nil {
 			return nil, err
@@ -129,7 +149,13 @@ func New(c Config) (http.Handler, error) {
 	mux.HandleFunc("GET /{$}", s.root)
 	mux.HandleFunc("GET /login", s.loginPage)
 	mux.HandleFunc("POST /login", s.login)
+	mux.HandleFunc("GET /register", s.registerPage)
+	mux.HandleFunc("POST /register/code", s.sendRegistrationCode)
+	mux.HandleFunc("POST /register", s.register)
 	mux.HandleFunc("POST /logout", s.protect("", s.logout))
+	mux.HandleFunc("GET /account", s.protect("", s.account))
+	mux.HandleFunc("POST /account/password", s.protect("", s.changePassword))
+	mux.HandleFunc("POST /account/sessions", s.protect("", s.clearOtherSessions))
 	mux.HandleFunc("GET /recovery", s.recovery)
 	mux.HandleFunc("POST /recovery", s.requestRecovery)
 	mux.HandleFunc("GET /reset", s.resetPage)
@@ -138,8 +164,10 @@ func New(c Config) (http.Handler, error) {
 	mux.HandleFunc("GET /student/exams/{exam}", s.protect("student", s.exam))
 	mux.HandleFunc("POST /student/exams/{exam}/register", s.protect("student", s.enroll))
 	mux.HandleFunc("GET /student/registrations", s.protect("student", s.mine))
+	mux.HandleFunc("GET /student/registrations/{id}/ticket", s.protect("student", s.admissionTicket))
 	mux.HandleFunc("GET /student/scores", s.protect("student", s.score))
 	mux.HandleFunc("GET /student/external", s.protect("student", s.external))
+	mux.HandleFunc("GET /student/external/{exam}/{action}", s.protect("student", s.officialDestination))
 	mux.HandleFunc("GET /student/pay/{id}", s.protect("student", s.payPage))
 	mux.HandleFunc("GET /student/pay/{id}/qr", s.protect("student", s.qr))
 	mux.HandleFunc("GET /student/pay/{id}/status", s.protect("student", s.payStatus))
@@ -148,7 +176,7 @@ func New(c Config) (http.Handler, error) {
 	if c.Payments.Mode == "mock" {
 		mux.HandleFunc("POST /student/pay/{id}/mock", s.protect("student", s.mockPay))
 	}
-	if c.Payments.WeChat != nil {
+	if c.Payments.Gateway != nil {
 		mux.HandleFunc("POST /payments/wechat/notify", s.notify)
 	}
 	mux.HandleFunc("GET /teacher/exams", s.protect("teacher", s.teacherExams))
@@ -156,6 +184,7 @@ func New(c Config) (http.Handler, error) {
 	mux.HandleFunc("GET /teacher/registrations", s.protect("teacher", s.teacherEntries))
 	mux.HandleFunc("GET /teacher/grades", s.protect("teacher", s.teacherEntries))
 	mux.HandleFunc("POST /teacher/grades", s.protect("teacher", s.saveGrade))
+	mux.HandleFunc("GET /teacher/grade-review", s.protect("teacher", s.reviewGrades))
 	mux.HandleFunc("POST /teacher/publish", s.protect("teacher", s.publish))
 	mux.HandleFunc("GET /teacher/classes", s.protect("teacher", s.classes))
 	mux.HandleFunc("POST /teacher/classes", s.protect("teacher", s.saveClass))
@@ -184,7 +213,8 @@ func (s *Server) headers(next http.Handler) http.Handler {
 }
 func (s *Server) view(w http.ResponseWriter, r *http.Request, page string, d Data, status int) {
 	d.CSRF = s.cookies.CSRF(w, r)
-	d.Demo = s.config.Demo
+	d.Demo = s.demoMode()
+	d.RegistrationAvailable = s.registrationAvailable()
 	d.MockPayment = s.config.Payments.Mode == "mock"
 	d.Secure = s.cookies.Secure
 	if d.Now == 0 {
@@ -215,6 +245,8 @@ func (s *Server) dbError(w http.ResponseWriter, r *http.Request, u store.User, e
 		s.fail(w, r, u, 404, "记录不存在或不在当前账号范围。")
 	case errors.Is(err, store.ErrConflict):
 		s.fail(w, r, u, 409, "数据已存在，请刷新查看。")
+	case errors.Is(err, store.ErrExamScope):
+		s.fail(w, r, u, http.StatusForbidden, "当前账号不在场次报名范围内，请联系负责老师。")
 	case errors.Is(err, store.ErrUnavailable):
 		s.fail(w, r, u, 409, "场次已满或当前不在报名时间内。")
 	default:
@@ -274,7 +306,13 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, home(u.Role), 303)
 		return
 	}
-	s.view(w, r, "login", Data{Title: "登录"}, 0)
+	d := Data{Title: "登录"}
+	if r.URL.Query().Get("registered") == "1" {
+		d.Message = "学生账号已创建，请登录。"
+	} else if r.URL.Query().Get("password") == "changed" {
+		d.Message = "密码已更新，请重新登录。"
+	}
+	s.view(w, r, "login", d, 0)
 }
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	if !s.cookies.Check(w, r) {
@@ -283,17 +321,22 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	name := strings.ToLower(strings.TrimSpace(r.PostForm.Get("username")))
 	now := time.Now()
-	if len(name) > 64 || !s.limiter.Allow("login-ip:"+ip(r), 30, 10*time.Minute, now) ||
+	if len(name) > 64 || !s.limiter.Allow("login-ip:"+s.clientIP(r), 30, 10*time.Minute, now) ||
 		!s.limiter.Allow("login-user:"+name, 8, 10*time.Minute, now) {
 		s.fail(w, r, store.User{}, 429, "尝试次数过多，请稍后重试。")
 		return
 	}
+	if !s.takeSlot(w, r, store.User{}, s.authWork, "登录请求较多，请稍后重试。") {
+		return
+	}
+	defer func() { <-s.authWork }()
 	user, err := s.config.Store.UserByUsername(r.Context(), name)
 	hash := s.dummyHash
 	if err == nil {
 		hash = user.Password
 	}
-	valid := auth.VerifyPassword(r.PostForm.Get("password"), hash)
+	password := r.PostForm.Get("password")
+	valid := s.verifyAccountPassword(name, password, hash)
 	if err != nil || !valid {
 		s.view(w, r, "login", Data{Title: "登录", Error: "账号或密码错误。"}, 401)
 		return
@@ -319,10 +362,18 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request, u store.User) {
 	s.cookies.Set(w, "csrf", "", -1)
 	http.Redirect(w, r, "/login", 303)
 }
-func ip(r *http.Request) string {
+func (s *Server) clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
+	}
+	if s.config.TrustProxy && net.ParseIP(host).IsLoopback() {
+		// The loopback proxy must replace X-Real-IP with the single observed address.
+		if values := r.Header.Values("X-Real-IP"); len(values) == 1 {
+			if client := net.ParseIP(values[0]); client != nil {
+				return client.String()
+			}
+		}
 	}
 	return host
 }

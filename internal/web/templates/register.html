@@ -1,0 +1,39 @@
+{{define "body"}}<section class="panel auth-layout">
+ <aside class="auth-cover">
+  <div class="auth-cover-content"><span class="auth-cover-brand">校园考务</span><h1>学生账号注册</h1><p>用邮箱接收一次性验证码。</p></div>
+ </aside>
+ <div class="auth-pane">
+  <header><h2>{{if .VerifyEmail}}验证邮箱并创建账号{{else}}验证邮箱{{end}}</h2><p class="note">{{if .VerifyEmail}}{{.Email}}{{else}}这个邮箱也可用来找回账号。{{end}}</p></header>
+  {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+  {{if .Message}}<p class="success" role="status">{{.Message}}</p>{{end}}
+  {{if .DemoCode}}<p class="demo" role="status">本地演示验证码 <strong data-demo-code>{{.DemoCode}}</strong> <span class="note">· 10 分钟内有效</span></p>{{end}}
+  {{if not .RegistrationAvailable}}
+  <p class="note demo">邮箱注册暂未启用，请联系考务人员开通账号。</p>
+  {{else if .VerifyEmail}}
+  <form class="form-stack auth-form" method="post" action="/register">
+   <input type="hidden" name="csrf" value="{{.CSRF}}">
+   <input type="hidden" name="email" value="{{.Email}}">
+   <div class="register-fields">
+    <label>邮箱验证码<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required></label>
+    <label>姓名<input name="name" autocomplete="name" maxlength="30" value="{{.DisplayName}}" required></label>
+    <label class="register-username">登录名<input name="username" autocomplete="username" pattern="[A-Za-z0-9_\-]{3,32}" maxlength="32" placeholder="3–32 位字母、数字、下划线或连字符" value="{{.Username}}" required></label>
+    <label>密码<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></label>
+    <label>确认密码<input name="confirm" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></label>
+   </div>
+   <button class="btn auth-submit" type="submit">创建学生账号</button>
+  </form>
+  <form class="auth-links" method="post" action="/register/code">
+   <input type="hidden" name="csrf" value="{{.CSRF}}">
+   <input type="hidden" name="email" value="{{.Email}}">
+   <button class="text-button" type="submit">重新发送</button><a class="text-button" href="/register">更换邮箱</a>
+  </form>
+  {{else}}
+  <form class="form-stack auth-form" method="post" action="/register/code">
+   <input type="hidden" name="csrf" value="{{.CSRF}}">
+   <label>邮箱地址<input name="email" type="email" autocomplete="email" maxlength="254" value="{{.Email}}" required></label>
+   <button class="btn auth-submit" type="submit">获取验证码</button>
+  </form>
+  {{end}}
+  <div class="auth-links"><a class="text-button" href="/login">已有账号，返回登录</a></div>
+ </div>
+</section>{{end}}
