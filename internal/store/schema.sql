@@ -124,3 +124,9 @@ CREATE TABLE IF NOT EXISTS exam_grants (
  PRIMARY KEY(exam_id,term_id,action)
 );
 CREATE INDEX IF NOT EXISTS exam_grants_lookup ON exam_grants(exam_id,action,term_id);
+CREATE TABLE IF NOT EXISTS payment_discrepancies (
+ id INTEGER PRIMARY KEY, order_id TEXT NOT NULL, source TEXT NOT NULL,
+ reason TEXT NOT NULL, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL,
+ occurrences INTEGER NOT NULL DEFAULT 1,
+ UNIQUE(order_id,source,reason)
+);

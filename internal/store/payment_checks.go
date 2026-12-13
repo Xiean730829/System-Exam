@@ -96,3 +96,14 @@ func (s *Store) BindWeChat(ctx context.Context, merchant, app string) error {
 		return nil
 	})
 }
+
+// RecordPaymentDiscrepancy is only for authenticated channel responses.
+// It stores no payment payload or credentials and cannot mark an order paid.
+func (s *Store) RecordPaymentDiscrepancy(ctx context.Context, orderID, source, reason string, now time.Time) error {
+	if orderID == "" || len(orderID) > 128 {
+		return errors.New("invalid order identifier")
+	}
+	_, err := s.ExecContext(ctx, `INSERT INTO payment_discrepancies(order_id,source,reason,first_seen,last_seen)
+ VALUES(?,?,?,?,?) ON CONFLICT(order_id,source,reason) DO UPDATE SET last_seen=excluded.last_seen,occurrences=occurrences+1`, orderID, source, reason, now.Unix(), now.Unix())
+	return err
+}

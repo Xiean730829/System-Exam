@@ -254,7 +254,7 @@ func (s *Store) CreateExam(ctx context.Context, teacher int64, e Exam) error {
 		}
 		if e.ClassID != 0 {
 			result, err := tx.ExecContext(ctx, `INSERT INTO exam_class_scope(exam_id,class_id)
-				SELECT ?,c.id FROM classes c JOIN verified_classes v ON v.class_id=c.id WHERE c.id=? AND c.teacher_id=?`, e.ID, e.ClassID, teacher)
+				SELECT ?,c.id FROM classes c JOIN verified_classes v ON v.class_id=c.id WHERE c.id=? AND c.teacher_id=? AND `+activeClassTerm, e.ID, e.ClassID, teacher)
 			if err = requireChange(result, err); errors.Is(err, sql.ErrNoRows) {
 				return ErrExamScope
 			} else if err != nil {

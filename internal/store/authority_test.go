@@ -198,3 +198,74 @@ func TestReassignmentNeverRestoresOldExamGrant(t *testing.T) {
 		t.Fatalf("任期数 %d", terms)
 	}
 }
+
+func TestExpiredTermRequiresNewAssignment(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(ctx, filepath.Join(t.TempDir(), "expiry.db"), "mock")
+	must(t, err)
+	defer db.DB.Close()
+	now := time.Now()
+	must(t, db.CreateUser(ctx, User{Username: "teacher", Email: "expiry@example.invalid", Name: "教师", Role: "teacher", Password: "test"}))
+	class, err := db.AssignClass(ctx, 0, "teacher", "班级", []Member{{"001", "学生"}}, "A", now)
+	must(t, err)
+	exam := Exam{ID: "EXPIRY", ClassID: class, Title: "考试", Region: "校区", Venue: "楼", Room: "101", Opens: now.Add(-time.Hour).Unix(), Closes: now.Add(time.Hour).Unix(), Starts: now.Add(2 * time.Hour).Unix(), Ends: now.Add(3 * time.Hour).Unix(), Fee: 100, Capacity: 1}
+	must(t, db.CreateExam(ctx, 1, exam))
+	_, err = db.ExecContext(ctx, "UPDATE teaching_terms SET ends_at=? WHERE class_id=?", now.Add(-time.Second).Unix(), class)
+	must(t, err)
+	if classes, err := db.Classes(ctx, 1); err != nil || len(classes) != 0 {
+		t.Fatalf("过期班级仍可读: %v %v", classes, err)
+	}
+	if members, err := db.ClassEntries(ctx, 1, class, "", ""); err != nil || len(members) != 0 {
+		t.Fatalf("过期名单仍可读: %v %v", members, err)
+	}
+	if _, err := db.OwnExam(ctx, 1, exam.ID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("过期场次仍可读: %v", err)
+	}
+	_, err = db.AssignClass(ctx, class, "teacher", "", nil, "B", now)
+	must(t, err)
+	if _, err := db.OwnExam(ctx, 1, exam.ID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("新任期恢复旧场次: %v", err)
+	}
+	must(t, db.HandoffExam(ctx, exam.ID, "teacher", "renew", now))
+	if _, err := db.OwnExam(ctx, 1, exam.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLegacyExamNeedsReapproval(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	db, err := Open(ctx, path, "mock")
+	must(t, err)
+	now := time.Now()
+	must(t, db.CreateUser(ctx, User{Username: "teacher", Email: "legacy@example.invalid", Name: "教师", Role: "teacher", Password: "test"}))
+	_, err = db.ExecContext(ctx, "INSERT INTO classes(id,teacher_id,name) VALUES(7,1,'旧班')")
+	must(t, err)
+	_, err = db.ExecContext(ctx, "INSERT INTO verified_classes VALUES(7)")
+	must(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO exams(id,teacher_id,title,region,venue,room,starts_at,ends_at,opens_at,closes_at,capacity,fee_cents) VALUES('LEGACY',1,'旧考','校区','楼','101',?,?,?,?,1,100)`, now.Add(2*time.Hour).Unix(), now.Add(3*time.Hour).Unix(), now.Add(-time.Hour).Unix(), now.Add(time.Hour).Unix())
+	must(t, err)
+	_, err = db.ExecContext(ctx, "INSERT INTO exam_class_scope VALUES('LEGACY',7)")
+	must(t, err)
+	_, err = db.ExecContext(ctx, "INSERT INTO authorized_exams VALUES('LEGACY')")
+	must(t, err)
+	must(t, db.DB.Close())
+	db, err = Open(ctx, path, "mock")
+	must(t, err)
+	defer db.DB.Close()
+	if classes, err := db.Classes(ctx, 1); err != nil || len(classes) != 0 {
+		t.Fatalf("旧名单未核验: %v %v", classes, err)
+	}
+	if _, err := db.OwnExam(ctx, 1, "LEGACY"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("旧考试隐式授权: %v", err)
+	}
+	_, err = db.AssignClass(ctx, 7, "teacher", "", nil, "school-approved", now)
+	must(t, err)
+	if _, err := db.OwnExam(ctx, 1, "LEGACY"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("只重新任命便恢复场次: %v", err)
+	}
+	must(t, db.HandoffExam(ctx, "LEGACY", "teacher", "exam-approved", now))
+	if _, err := db.OwnExam(ctx, 1, "LEGACY"); err != nil {
+		t.Fatal(err)
+	}
+}

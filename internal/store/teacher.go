@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 type ExamReport struct{ Registered, Confirmed, PaidCents int }
@@ -73,7 +74,7 @@ type ClassReport struct {
 }
 
 func (s *Store) Classes(ctx context.Context, teacher int64) ([]Class, error) {
-	rows, err := s.QueryContext(ctx, "SELECT c.id,c.name FROM classes c JOIN verified_classes v ON v.class_id=c.id WHERE c.teacher_id=? ORDER BY c.id", teacher)
+	rows, err := s.QueryContext(ctx, "SELECT c.id,c.name FROM classes c JOIN verified_classes v ON v.class_id=c.id WHERE c.teacher_id=? AND "+activeClassTerm+" ORDER BY c.id", teacher)
 	if err != nil {
 		return nil, err
 	}
@@ -112,6 +113,10 @@ func (s *Store) SaveClass(ctx context.Context, teacher, id int64, name string) e
 			return err
 		}
 		_, err = tx.ExecContext(ctx, "INSERT INTO verified_classes VALUES(?)", id)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "INSERT INTO teaching_terms(teacher_id,class_id,duty,starts_at) VALUES(?,?,'lead',?)", teacher, id, time.Now().Unix())
 		return err
 	})
 }
@@ -135,7 +140,7 @@ func (s *Store) AddMembers(ctx context.Context, teacher, class int64, members []
 			return ErrClassAssignment
 		}
 		var id int64
-		if err := tx.QueryRowContext(ctx, "SELECT c.id FROM classes c JOIN verified_classes v ON v.class_id=c.id WHERE c.id=? AND c.teacher_id=?", class, teacher).Scan(&id); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT c.id FROM classes c JOIN verified_classes v ON v.class_id=c.id WHERE c.id=? AND c.teacher_id=? AND "+activeClassTerm, class, teacher).Scan(&id); err != nil {
 			return err
 		}
 		for _, m := range members {
@@ -169,13 +174,13 @@ func (s *Store) ClassEntries(ctx context.Context, teacher, class int64, exam, st
 	if exam == "" {
 		rows, err := s.QueryContext(ctx, `SELECT m.student_no,m.name,'','' FROM class_members m
 			JOIN verified_classes v ON v.class_id=m.class_id JOIN classes c ON c.id=v.class_id
-			WHERE c.id=? AND c.teacher_id=? ORDER BY m.student_no`, class, teacher)
+			WHERE c.id=? AND c.teacher_id=? AND `+activeClassTerm+` ORDER BY m.student_no`, class, teacher)
 		if err != nil {
 			return nil, err
 		}
 		return scanClassEntries(rows)
 	}
-	rows, err := s.QueryContext(ctx, "SELECT m.student_no,m.name,COALESCE(r.state,'missing'),COALESCE(r.id,'') FROM class_members m JOIN classes c ON c.id=m.class_id JOIN verified_classes v ON v.class_id=c.id JOIN exams e ON e.id=? AND e.teacher_id=c.teacher_id LEFT JOIN exam_class_scope sc ON sc.exam_id=e.id LEFT JOIN users u ON u.student_no=m.student_no LEFT JOIN registrations r ON r.student_id=u.id AND r.exam_id=e.id AND r.state IN ('pending','confirmed') WHERE "+teacherExamAccess+" AND c.id=? AND (sc.class_id IS NULL OR sc.class_id=c.id) AND (?='' OR COALESCE(r.state,'missing')=?) ORDER BY m.student_no", exam, teacher, class, state, state)
+	rows, err := s.QueryContext(ctx, "SELECT m.student_no,m.name,COALESCE(r.state,'missing'),COALESCE(r.id,'') FROM class_members m JOIN classes c ON c.id=m.class_id JOIN verified_classes v ON v.class_id=c.id JOIN exams e ON e.id=? AND e.teacher_id=c.teacher_id LEFT JOIN exam_class_scope sc ON sc.exam_id=e.id LEFT JOIN users u ON u.student_no=m.student_no LEFT JOIN registrations r ON r.student_id=u.id AND r.exam_id=e.id AND r.state IN ('pending','confirmed') WHERE "+teacherExamAccess+" AND "+activeClassTerm+" AND c.id=? AND (sc.class_id IS NULL OR sc.class_id=c.id) AND (?='' OR COALESCE(r.state,'missing')=?) ORDER BY m.student_no", exam, teacher, class, state, state)
 	if err != nil {
 		return nil, err
 	}
@@ -195,7 +200,7 @@ func scanClassEntries(rows *sql.Rows) ([]ClassEntry, error) {
 	return out, rows.Err()
 }
 func (s *Store) ClassReports(ctx context.Context, teacher, class int64, exam string) ([]ClassReport, error) {
-	rows, err := s.QueryContext(ctx, "SELECT c.id,c.name,COUNT(m.student_no),COUNT(r.id),COUNT(CASE WHEN r.state='pending' THEN 1 END),COUNT(CASE WHEN r.state='confirmed' THEN 1 END),COALESCE(SUM(o.fee_cents),0) FROM classes c JOIN verified_classes v ON v.class_id=c.id JOIN exams e ON e.id=? AND e.teacher_id=c.teacher_id LEFT JOIN exam_class_scope sc ON sc.exam_id=e.id LEFT JOIN class_members m ON m.class_id=c.id LEFT JOIN users u ON u.student_no=m.student_no LEFT JOIN registrations r ON r.student_id=u.id AND r.exam_id=e.id AND r.state IN ('pending','confirmed') LEFT JOIN orders o ON o.registration_id=r.id AND o.state='paid' WHERE "+teacherExamAccess+" AND (sc.class_id IS NULL OR sc.class_id=c.id) AND (?=0 OR c.id=?) GROUP BY c.id,c.name ORDER BY c.id", exam, teacher, class, class)
+	rows, err := s.QueryContext(ctx, "SELECT c.id,c.name,COUNT(m.student_no),COUNT(r.id),COUNT(CASE WHEN r.state='pending' THEN 1 END),COUNT(CASE WHEN r.state='confirmed' THEN 1 END),COALESCE(SUM(o.fee_cents),0) FROM classes c JOIN verified_classes v ON v.class_id=c.id JOIN exams e ON e.id=? AND e.teacher_id=c.teacher_id LEFT JOIN exam_class_scope sc ON sc.exam_id=e.id LEFT JOIN class_members m ON m.class_id=c.id LEFT JOIN users u ON u.student_no=m.student_no LEFT JOIN registrations r ON r.student_id=u.id AND r.exam_id=e.id AND r.state IN ('pending','confirmed') LEFT JOIN orders o ON o.registration_id=r.id AND o.state='paid' WHERE "+teacherExamAccess+" AND "+activeClassTerm+" AND (sc.class_id IS NULL OR sc.class_id=c.id) AND (?=0 OR c.id=?) GROUP BY c.id,c.name ORDER BY c.id", exam, teacher, class, class)
 	if err != nil {
 		return nil, err
 	}

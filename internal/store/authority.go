@@ -22,11 +22,13 @@ const activeExam = `EXISTS (SELECT 1 FROM exam_grants g JOIN teaching_terms t ON
    OR (t.duty='lead' AND EXISTS (SELECT 1 FROM exam_class_scope sc JOIN verified_classes v ON v.class_id=sc.class_id
        JOIN classes c ON c.id=sc.class_id WHERE sc.exam_id=e.id AND c.id=t.class_id AND c.teacher_id=t.teacher_id))))`
 
+const activeClassTerm = `EXISTS (SELECT 1 FROM teaching_terms t WHERE t.teacher_id=c.teacher_id AND t.class_id=c.id AND t.duty='lead' AND t.revoked_at IS NULL AND t.starts_at<=unixepoch() AND (t.ends_at IS NULL OR t.ends_at>unixepoch()))`
+
 const teacherExamAccess = "e.teacher_id=? AND " + activeExam
 
 func campusAuthority(ctx context.Context, q queryRower, teacher int64) (bool, error) {
 	var allowed bool
-	err := q.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM campus_exam_organizers WHERE teacher_id=?)", teacher).Scan(&allowed)
+	err := q.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM campus_exam_organizers o JOIN teaching_terms t ON t.teacher_id=o.teacher_id WHERE o.teacher_id=? AND t.duty='campus' AND t.revoked_at IS NULL AND t.starts_at<=unixepoch() AND (t.ends_at IS NULL OR t.ends_at>unixepoch()))", teacher).Scan(&allowed)
 	return allowed, err
 }
 
@@ -58,7 +60,7 @@ func (s *Store) SetCampusExamAuthority(ctx context.Context, username, reference 
 				return err
 			}
 			if _, err = tx.ExecContext(ctx, `INSERT INTO teaching_terms(teacher_id,duty,starts_at)
-                SELECT ?, 'campus', ? WHERE NOT EXISTS (SELECT 1 FROM teaching_terms WHERE teacher_id=? AND duty='campus' AND revoked_at IS NULL AND ends_at IS NULL)`, id, now.Unix(), id); err != nil {
+                SELECT ?, 'campus', ? WHERE NOT EXISTS (SELECT 1 FROM teaching_terms WHERE teacher_id=? AND duty='campus' AND revoked_at IS NULL AND starts_at<=? AND (ends_at IS NULL OR ends_at>?))`, id, now.Unix(), id, now.Unix(), now.Unix()); err != nil {
 				return err
 			}
 			return authorityEvent(ctx, tx, "campus_granted", strconv.FormatInt(id, 10), reference, 0, id, now)
@@ -99,11 +101,11 @@ func (s *Store) AssignClass(ctx context.Context, class int64, username, name str
 				return err
 			}
 		}
-		if _, err = tx.ExecContext(ctx, `UPDATE teaching_terms SET revoked_at=? WHERE class_id=? AND duty='lead' AND teacher_id<>? AND revoked_at IS NULL`, now.Unix(), assigned, teacher); err != nil {
+		if _, err = tx.ExecContext(ctx, `UPDATE teaching_terms SET revoked_at=? WHERE class_id=? AND duty='lead' AND revoked_at IS NULL AND (teacher_id<>? OR (ends_at IS NOT NULL AND ends_at<=?))`, now.Unix(), assigned, teacher, now.Unix()); err != nil {
 			return err
 		}
 		if _, err = tx.ExecContext(ctx, `INSERT INTO teaching_terms(teacher_id,class_id,duty,starts_at)
-            SELECT ?,?,'lead',? WHERE NOT EXISTS (SELECT 1 FROM teaching_terms WHERE class_id=? AND duty='lead' AND revoked_at IS NULL AND ends_at IS NULL)`, teacher, assigned, now.Unix(), assigned); err != nil {
+            SELECT ?,?,'lead',? WHERE NOT EXISTS (SELECT 1 FROM teaching_terms WHERE class_id=? AND duty='lead' AND revoked_at IS NULL AND starts_at<=? AND (ends_at IS NULL OR ends_at>?))`, teacher, assigned, now.Unix(), assigned, now.Unix(), now.Unix()); err != nil {
 			return err
 		}
 		if _, err = tx.ExecContext(ctx, "DELETE FROM class_members WHERE class_id=?", assigned); err != nil {
@@ -157,7 +159,7 @@ func (s *Store) HandoffExam(ctx context.Context, exam, username, reference strin
 			allowed, err = campusAuthority(ctx, tx, id)
 		} else {
 			err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM classes c JOIN verified_classes v ON v.class_id=c.id
-				WHERE c.id=? AND c.teacher_id=?)`, scope, id).Scan(&allowed)
+				WHERE c.id=? AND c.teacher_id=? AND `+activeClassTerm+`)`, scope, id).Scan(&allowed)
 		}
 		if err != nil {
 			return err
@@ -185,9 +187,9 @@ func grantExamOwner(ctx context.Context, tx *sql.Tx, exam string, teacher int64,
 	}
 	result, err := tx.ExecContext(ctx, `INSERT INTO exam_grants(exam_id,term_id,action,starts_at,revoked_at)
         SELECT e.id,t.id,'owner',?,NULL FROM exams e JOIN teaching_terms t ON t.teacher_id=e.teacher_id
-        WHERE e.id=? AND t.teacher_id=? AND t.revoked_at IS NULL AND t.ends_at IS NULL
+        WHERE e.id=? AND t.teacher_id=? AND t.revoked_at IS NULL AND t.starts_at<=? AND (t.ends_at IS NULL OR t.ends_at>?)
         AND ((t.duty='campus' AND NOT EXISTS (SELECT 1 FROM exam_class_scope WHERE exam_id=e.id))
         OR (t.duty='lead' AND t.class_id=(SELECT class_id FROM exam_class_scope WHERE exam_id=e.id)))
-        ON CONFLICT(exam_id,term_id,action) DO UPDATE SET starts_at=excluded.starts_at, revoked_at=NULL`, now.Unix(), exam, teacher)
+        ON CONFLICT(exam_id,term_id,action) DO UPDATE SET starts_at=excluded.starts_at, revoked_at=NULL`, now.Unix(), exam, teacher, now.Unix(), now.Unix())
 	return requireChange(result, err)
 }

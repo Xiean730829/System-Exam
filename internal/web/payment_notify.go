@@ -47,6 +47,10 @@ func (s *Server) notify(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, store.ErrPaymentMismatch), errors.Is(err, sql.ErrNoRows):
 			s.config.Logger.Warn("回调订单不匹配", "order", receipt.OrderID)
+			if recordErr := s.config.Store.RecordPaymentDiscrepancy(ctx, receipt.OrderID, "notification", "order_mismatch", time.Now()); recordErr != nil {
+				callbackBusy(w)
+				return
+			}
 			http.Error(w, "order mismatch", http.StatusBadRequest)
 		case store.IsBusy(err), errors.Is(err, context.DeadlineExceeded):
 			callbackBusy(w)

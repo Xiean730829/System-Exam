@@ -119,9 +119,17 @@ func (s *Server) login(role string) http.HandlerFunc {
 		d := loginData(role, loginReturn(role, r.PostForm.Get("next")))
 		d.Username = trim(name, 64)
 		now := time.Now()
-		if !s.limiter.Allow("login-ip:"+s.clientIP(r), 30, 10*time.Minute, now) ||
-			!s.limiter.Allow("login-user:"+d.Username, 8, 10*time.Minute, now) {
-			w.Header().Set("Retry-After", "600")
+		sourceAllowed := s.loginSources.Allow(s.clientIP(r), now)
+		accountAllowed := false
+		if sourceAllowed {
+			accountAllowed = s.limiter.Allow("login-user:"+auth.TokenHash(d.Username), 8, 10*time.Minute, now)
+		}
+		if !sourceAllowed || !accountAllowed {
+			retry := "600"
+			if !sourceAllowed {
+				retry = "1"
+			}
+			w.Header().Set("Retry-After", retry)
 			d.Error = "尝试次数过多，请稍后重试。"
 			s.view(w, r, "login", d, http.StatusTooManyRequests)
 			return

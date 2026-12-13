@@ -150,3 +150,46 @@ func (l *Limiter) Allow(key string, limit int, window time.Duration, now time.Ti
 	l.buckets[key] = bucket
 	return true
 }
+
+// TokenBucket permits short bursts while bounding sustained requests per source.
+type tokenBucket struct {
+	tokens  float64
+	updated time.Time
+}
+type BurstLimiter struct {
+	mu      sync.Mutex
+	buckets map[string]tokenBucket
+}
+
+func (l *BurstLimiter) Allow(key string, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.buckets == nil {
+		l.buckets = make(map[string]tokenBucket)
+	}
+	for k, v := range l.buckets {
+		if now.Sub(v.updated) >= 10*time.Minute {
+			delete(l.buckets, k)
+		}
+	}
+	b, exists := l.buckets[key]
+	if !exists {
+		if len(l.buckets) >= 4096 {
+			return false
+		}
+		b = tokenBucket{tokens: 60, updated: now}
+	}
+	elapsed := now.Sub(b.updated).Seconds()
+	if elapsed < 0 {
+		elapsed = 0
+	}
+	b.tokens = min(60, b.tokens+elapsed*2)
+	b.updated = now
+	if b.tokens < 1 {
+		l.buckets[key] = b
+		return false
+	}
+	b.tokens--
+	l.buckets[key] = b
+	return true
+}
