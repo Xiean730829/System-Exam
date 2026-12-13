@@ -84,8 +84,19 @@ func (s *Store) Enroll(ctx context.Context, student int64, examID, provider stri
 }
 
 func (s *Store) MarkStarted(ctx context.Context, id string, owner int64, now time.Time) error {
-	res, err := s.ExecContext(ctx, "UPDATE orders SET gateway_started=1 WHERE id=? AND state='pending' AND expires_at>CASE WHEN provider='wechat' THEN ? ELSE ? END AND registration_id IN (SELECT id FROM registrations WHERE student_id=?)", id, now.Add(WeChatMinLifetime).Unix(), now.Unix(), owner)
-	return requireChange(res, err)
+	return s.Transaction(ctx, func(tx *sql.Tx) error {
+		var provider string
+		err := tx.QueryRowContext(ctx, `UPDATE orders SET gateway_started=1 WHERE id=? AND state='pending'
+			AND expires_at>CASE WHEN provider='wechat' THEN ? ELSE ? END
+			AND registration_id IN (SELECT id FROM registrations WHERE student_id=?)
+			RETURNING provider`, id, now.Add(WeChatMinLifetime).Unix(), now.Unix(), owner).Scan(&provider)
+		if err != nil || provider != "wechat" {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "INSERT INTO payment_checks(order_id,due_at) VALUES(?,?) ON CONFLICT DO NOTHING",
+			id, now.Add(15*time.Second).Unix())
+		return err
+	})
 }
 func (s *Store) SetCode(ctx context.Context, id, code string) error {
 	_, err := s.ExecContext(ctx, "UPDATE orders SET code_url=? WHERE id=? AND state='pending'", code, id)
@@ -129,38 +140,34 @@ func (s *Store) Confirm(ctx context.Context, r Receipt) error {
 			return err
 		}
 		result, err = tx.ExecContext(ctx, "UPDATE registrations SET state='confirmed' WHERE id=? AND state='pending'", order.Registration)
-		return requireChange(result, err)
+		if err = requireChange(result, err); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "DELETE FROM payment_checks WHERE order_id=?", order.ID)
+		return err
 	})
 }
 func (s *Store) Close(ctx context.Context, id string) error {
 	return s.Transaction(ctx, func(tx *sql.Tx) error {
-		var registration string
-		err := tx.QueryRowContext(ctx, "UPDATE orders SET state='closed',code_url=NULL WHERE id=? AND state='pending' RETURNING registration_id", id).Scan(&registration)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		result, err := tx.ExecContext(ctx, "UPDATE registrations SET state='expired' WHERE id=? AND state='pending'", registration)
-		return requireChange(result, err)
+		return closePendingOrder(ctx, tx, id)
 	})
 }
-func (s *Store) Expired(ctx context.Context, now time.Time) ([]Order, error) {
-	rows, err := s.QueryContext(ctx, "SELECT "+orderFields+fromOrder+"WHERE o.state='pending' AND o.expires_at<=? ORDER BY o.expires_at LIMIT 50", now.Unix())
+
+func closePendingOrder(ctx context.Context, tx *sql.Tx, id string) error {
+	var registration string
+	err := tx.QueryRowContext(ctx, "UPDATE orders SET state='closed',code_url=NULL WHERE id=? AND state='pending' RETURNING registration_id", id).Scan(&registration)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
 	if err != nil {
-		return nil, err
+		return err
 	}
-	defer rows.Close()
-	var list []Order
-	for rows.Next() {
-		o, err := scanOrder(rows)
-		if err != nil {
-			return nil, err
-		}
-		list = append(list, o)
+	result, err := tx.ExecContext(ctx, "UPDATE registrations SET state='expired' WHERE id=? AND state='pending'", registration)
+	if err = requireChange(result, err); err != nil {
+		return err
 	}
-	return list, rows.Err()
+	_, err = tx.ExecContext(ctx, "DELETE FROM payment_checks WHERE order_id=?", id)
+	return err
 }
 
 type Registration struct {

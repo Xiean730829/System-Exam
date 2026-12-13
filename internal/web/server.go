@@ -31,7 +31,7 @@ var studentNumber = regexp.MustCompile("^[0-9A-Za-z-]{3,24}$")
 
 type Config struct {
 	Origin, NotifyHost string
-	Demo               bool
+	Demo, TrustProxy   bool
 	Store              *store.Store
 	Payments           *payment.Service
 	Mail               *Mailer
@@ -45,6 +45,8 @@ type Server struct {
 	limiter    auth.Limiter
 	dummyHash  string
 	publishKey string
+	authWork   chan struct{}
+	bookings   chan struct{}
 }
 type Data struct {
 	Title, View, CSRF, Message, Error, Region, Venue, Month, Search, ExamID, ClassID, ClassName, State string
@@ -76,7 +78,7 @@ type Data struct {
 	GradeRelease                                                                                       store.GradeRelease
 	ReviewToken                                                                                        string
 	Email, Username, DisplayName, DemoCode                                                             string
-	RegistrationAvailable, VerifyEmail                                                                 bool
+	RegistrationAvailable, VerifyEmail, RecoveryEnabled                                                bool
 }
 type action func(http.ResponseWriter, *http.Request, store.User)
 
@@ -86,7 +88,7 @@ func New(c Config) (http.Handler, error) {
 		parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
 		return nil, errors.New("EXAM_ORIGIN 必须为无路径的完整站点 Origin")
 	}
-	s := &Server{config: c, cookies: auth.Cookies{Secure: parsed.Scheme == "https", Origin: c.Origin}, host: parsed.Host, template: map[string]*template.Template{}, publishKey: auth.Token()}
+	s := &Server{config: c, cookies: auth.Cookies{Secure: parsed.Scheme == "https", Origin: c.Origin}, host: parsed.Host, template: map[string]*template.Template{}, publishKey: auth.Token(), authWork: make(chan struct{}, 6), bookings: make(chan struct{}, 24)}
 	s.dummyHash, err = auth.HashPassword(auth.Token())
 	if err != nil {
 		return nil, err
@@ -174,7 +176,7 @@ func New(c Config) (http.Handler, error) {
 	if c.Payments.Mode == "mock" {
 		mux.HandleFunc("POST /student/pay/{id}/mock", s.protect("student", s.mockPay))
 	}
-	if c.Payments.WeChat != nil {
+	if c.Payments.Gateway != nil {
 		mux.HandleFunc("POST /payments/wechat/notify", s.notify)
 	}
 	mux.HandleFunc("GET /teacher/exams", s.protect("teacher", s.teacherExams))
@@ -319,11 +321,15 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	name := strings.ToLower(strings.TrimSpace(r.PostForm.Get("username")))
 	now := time.Now()
-	if len(name) > 64 || !s.limiter.Allow("login-ip:"+ip(r), 30, 10*time.Minute, now) ||
+	if len(name) > 64 || !s.limiter.Allow("login-ip:"+s.clientIP(r), 30, 10*time.Minute, now) ||
 		!s.limiter.Allow("login-user:"+name, 8, 10*time.Minute, now) {
 		s.fail(w, r, store.User{}, 429, "尝试次数过多，请稍后重试。")
 		return
 	}
+	if !s.takeSlot(w, r, store.User{}, s.authWork, "登录请求较多，请稍后重试。") {
+		return
+	}
+	defer func() { <-s.authWork }()
 	user, err := s.config.Store.UserByUsername(r.Context(), name)
 	hash := s.dummyHash
 	if err == nil {
@@ -356,10 +362,18 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request, u store.User) {
 	s.cookies.Set(w, "csrf", "", -1)
 	http.Redirect(w, r, "/login", 303)
 }
-func ip(r *http.Request) string {
+func (s *Server) clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
+	}
+	if s.config.TrustProxy && net.ParseIP(host).IsLoopback() {
+		// The loopback proxy must replace X-Real-IP with the single observed address.
+		if values := r.Header.Values("X-Real-IP"); len(values) == 1 {
+			if client := net.ParseIP(values[0]); client != nil {
+				return client.String()
+			}
+		}
 	}
 	return host
 }

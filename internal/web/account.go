@@ -28,7 +28,7 @@ func (s *Server) account(w http.ResponseWriter, r *http.Request, u store.User) {
 func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, u store.User) {
 	now := time.Now()
 	d := Data{Title: "账号安全", User: u}
-	if !s.limiter.Allow("password-ip:"+ip(r), 15, 10*time.Minute, now) ||
+	if !s.limiter.Allow("password-ip:"+s.clientIP(r), 15, 10*time.Minute, now) ||
 		!s.limiter.Allow("password-user:"+u.Username, 5, 10*time.Minute, now) {
 		d.Error = "尝试次数过多，请稍后再试。"
 		s.view(w, r, "account", d, http.StatusTooManyRequests)
@@ -40,6 +40,10 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, u store.
 		s.view(w, r, "account", d, http.StatusBadRequest)
 		return
 	}
+	if !s.takeSlot(w, r, u, s.authWork, "账号服务繁忙，请稍后重试。") {
+		return
+	}
+	defer func() { <-s.authWork }()
 	if !s.verifyAccountPassword(u.Username, current, u.Password) {
 		d.Error = "当前密码不正确。"
 		s.view(w, r, "account", d, http.StatusBadRequest)

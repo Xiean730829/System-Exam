@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -81,7 +82,18 @@ func (s *Server) exam(w http.ResponseWriter, r *http.Request, u store.User) {
 	s.view(w, r, "exam", Data{Title: "场次详情", View: "exams", User: u, Exam: exam, Progress: progress, CanEnroll: eligible}, 0)
 }
 func (s *Server) enroll(w http.ResponseWriter, r *http.Request, u store.User) {
-	o, err := s.config.Store.Enroll(r.Context(), u.ID, r.PathValue("exam"), s.config.Payments.Mode, time.Now())
+	if !s.takeSlot(w, r, u, s.bookings, "报名请求较多，请返回场次后重试。") {
+		return
+	}
+	defer func() { <-s.bookings }()
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	o, err := s.config.Store.Enroll(ctx, u.ID, r.PathValue("exam"), s.config.Payments.Mode, time.Now())
+	if errors.Is(err, context.DeadlineExceeded) || store.IsBusy(err) {
+		w.Header().Set("Retry-After", "5")
+		s.fail(w, r, u, http.StatusServiceUnavailable, "暂时无法确认报名，请先查看「我的报名」再重试。")
+		return
+	}
 	if err != nil {
 		s.dbError(w, r, u, err)
 		return
@@ -168,7 +180,7 @@ func (s *Server) openPay(w http.ResponseWriter, r *http.Request, u store.User) {
 		return
 	}
 	if err := s.config.Payments.Open(r.Context(), o, time.Now()); err != nil {
-		s.view(w, r, "pay", Data{Title: "报名缴费", View: "mine", User: u, Order: o, Error: "无法创建支付，请检查支付时间或稍后重试。"}, 409)
+		s.showPaymentError(w, r, u, o, err, "暂未获得付款码，请稍后重试。已扣款时，请先核对这笔订单。")
 		return
 	}
 	http.Redirect(w, r, "/student/pay/"+o.ID, 303)
@@ -182,11 +194,28 @@ func (s *Server) syncPay(w http.ResponseWriter, r *http.Request, u store.User) {
 		s.fail(w, r, u, 429, "查单频繁，请稍后重试。")
 		return
 	}
-	if err := s.config.Payments.Sync(r.Context(), o); err != nil && !errors.Is(err, payment.ErrOrderMissing) {
-		s.view(w, r, "pay", Data{Title: "报名缴费", View: "mine", User: u, Order: o, Error: "暂时无法确认支付结果，请稍后查询。"}, 502)
+	if err := s.config.Payments.Sync(r.Context(), o); err != nil {
+		s.showPaymentError(w, r, u, o, err, "暂时无法确认支付结果。若已扣款，请保留订单编号，等系统核对后再操作。")
 		return
 	}
 	http.Redirect(w, r, "/student/pay/"+o.ID, 303)
+}
+func (s *Server) showPaymentError(w http.ResponseWriter, r *http.Request, u store.User, o store.Order, err error, message string) {
+	status := http.StatusBadGateway
+	if errors.Is(err, payment.ErrBusy) || store.IsBusy(err) {
+		w.Header().Set("Retry-After", "5")
+		status = http.StatusServiceUnavailable
+		message = "这笔订单正在处理或支付请求较多，请稍后刷新查看。"
+	}
+	// Starting the gateway is durable, even when no payment code was returned.
+	if current, lookup := s.config.Store.Order(r.Context(), u.ID, o.ID); lookup == nil {
+		o = current
+		if o.State == "paid" {
+			http.Redirect(w, r, "/student/pay/"+o.ID, http.StatusSeeOther)
+			return
+		}
+	}
+	s.view(w, r, "pay", Data{Title: "报名缴费", View: "mine", User: u, Order: o, Error: message}, status)
 }
 func (s *Server) mockPay(w http.ResponseWriter, r *http.Request, u store.User) {
 	o, ok := s.paymentOrder(w, r, u)
@@ -209,7 +238,7 @@ func (s *Server) mockPay(w http.ResponseWriter, r *http.Request, u store.User) {
 }
 func (s *Server) notify(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 128<<10)
-	receipt, err := s.config.Payments.WeChat.Verify(r.Context(), r)
+	receipt, err := s.config.Payments.Gateway.Verify(r.Context(), r)
 	if err != nil {
 		http.Error(w, "invalid notification", 400)
 		return
