@@ -149,9 +149,15 @@ func (s *Store) CreateUser(ctx context.Context, u User) error {
 	_, err := s.ExecContext(ctx, "INSERT INTO users(username,name,email,student_no,role,password_hash) VALUES(?,?,?,NULLIF(?,''),?,?)", u.Username, u.Name, u.Email, u.StudentNo, u.Role, u.Password)
 	return err
 }
-func (s *Store) CreateSession(ctx context.Context, userID int64, expectedHash, sessionHash string, expires time.Time) error {
-	res, err := s.ExecContext(ctx, "INSERT INTO sessions SELECT ?,id,? FROM users WHERE id=? AND password_hash=?", sessionHash, expires.Unix(), userID, expectedHash)
-	return requireChange(res, err)
+func (s *Store) CreateSession(ctx context.Context, userID int64, expectedHash, sessionHash, previousHash string, expires time.Time) error {
+	return s.Transaction(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, "INSERT INTO sessions SELECT ?,id,? FROM users WHERE id=? AND password_hash=?", sessionHash, expires.Unix(), userID, expectedHash)
+		if err = requireChange(res, err); err != nil || previousHash == "" {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "DELETE FROM sessions WHERE token_hash=?", previousHash)
+		return err
+	})
 }
 func (s *Store) DeleteSession(ctx context.Context, hash string) error {
 	_, err := s.ExecContext(ctx, "DELETE FROM sessions WHERE token_hash=?", hash)
@@ -169,10 +175,12 @@ func (s *Store) RevokeResetToken(ctx context.Context, hash string) error {
 	return err
 }
 
-func (s *Store) Reset(ctx context.Context, token, password string, now time.Time) error {
-	return s.Transaction(ctx, func(tx *sql.Tx) error {
+func (s *Store) Reset(ctx context.Context, token, password string, now time.Time) (string, error) {
+	var role string
+	err := s.Transaction(ctx, func(tx *sql.Tx) error {
 		var id int64
-		if err := tx.QueryRowContext(ctx, "SELECT user_id FROM reset_tokens WHERE token_hash=? AND expires_at>?", token, now.Unix()).Scan(&id); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT u.id,u.role FROM reset_tokens t JOIN users u ON u.id=t.user_id
+			WHERE t.token_hash=? AND t.expires_at>?`, token, now.Unix()).Scan(&id, &role); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, "UPDATE users SET password_hash=? WHERE id=?", password, id); err != nil {
@@ -180,6 +188,7 @@ func (s *Store) Reset(ctx context.Context, token, password string, now time.Time
 		}
 		return revokeAccountAccess(ctx, tx, id)
 	})
+	return role, err
 }
 func (s *Store) CleanAuth(ctx context.Context, now time.Time) error {
 	return s.Transaction(ctx, func(tx *sql.Tx) error {
@@ -223,21 +232,36 @@ func scanExam(row interface{ Scan(...any) error }) (Exam, error) {
 	err := row.Scan(&e.ID, &e.Title, &e.Region, &e.Venue, &e.Room, &e.Starts, &e.Ends, &e.Opens, &e.Closes, &e.Capacity, &e.Fee, &e.Remaining, &e.Published, &e.ClassID, &e.ClassName)
 	return e, err
 }
-func (s *Store) Exam(ctx context.Context, id string) (Exam, error) {
-	return scanExam(s.QueryRowContext(ctx, "SELECT "+examFields+fromExam+"WHERE e.id=?", id))
+func (s *Store) StudentExam(ctx context.Context, student int64, id string) (Exam, error) {
+	return scanExam(s.QueryRowContext(ctx, "SELECT "+examFields+fromExam+"WHERE e.id=? AND "+studentExamAccess, id, student, student))
 }
+
 func (s *Store) CreateExam(ctx context.Context, teacher int64, e Exam) error {
 	return s.Transaction(ctx, func(tx *sql.Tx) error {
+		if e.ClassID == 0 {
+			allowed, err := campusAuthority(ctx, tx, teacher)
+			if err != nil {
+				return err
+			}
+			if !allowed {
+				return ErrExamScope
+			}
+		}
 		_, err := tx.ExecContext(ctx, "INSERT INTO exams(id,teacher_id,title,region,venue,room,starts_at,ends_at,opens_at,closes_at,capacity,fee_cents) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
 			e.ID, teacher, e.Title, e.Region, e.Venue, e.Room, e.Starts, e.Ends, e.Opens, e.Closes, e.Capacity, e.Fee)
-		if err != nil || e.ClassID == 0 {
+		if err != nil {
 			return err
 		}
-		result, err := tx.ExecContext(ctx, `INSERT INTO exam_class_scope(exam_id,class_id)
-			SELECT ?,id FROM classes WHERE id=? AND teacher_id=?`, e.ID, e.ClassID, teacher)
-		if err = requireChange(result, err); errors.Is(err, sql.ErrNoRows) {
-			return ErrExamScope
+		if e.ClassID != 0 {
+			result, err := tx.ExecContext(ctx, `INSERT INTO exam_class_scope(exam_id,class_id)
+				SELECT ?,c.id FROM classes c JOIN verified_classes v ON v.class_id=c.id WHERE c.id=? AND c.teacher_id=?`, e.ID, e.ClassID, teacher)
+			if err = requireChange(result, err); errors.Is(err, sql.ErrNoRows) {
+				return ErrExamScope
+			} else if err != nil {
+				return err
+			}
 		}
+		_, err = tx.ExecContext(ctx, "INSERT INTO authorized_exams VALUES(?)", e.ID)
 		return err
 	})
 }
@@ -270,7 +294,10 @@ func (s *Store) Exams(ctx context.Context, f ExamFilter) ([]Exam, int, error) {
 		add("e.starts_at>=? AND e.starts_at<?", f.From, f.Until)
 	}
 	if f.Teacher > 0 {
-		add("e.teacher_id=?", f.Teacher)
+		add(teacherExamAccess, f.Teacher)
+	}
+	if f.Student > 0 {
+		add(studentExamAccess, f.Student, f.Student)
 	}
 	if f.Open {
 		available := "e.opens_at<=? AND e.closes_at>? AND COALESCE(t.registered,0)<e.capacity"
@@ -301,10 +328,10 @@ func (s *Store) Exams(ctx context.Context, f ExamFilter) ([]Exam, int, error) {
 	return list, count, rows.Err()
 }
 func (s *Store) OwnExam(ctx context.Context, teacher int64, id string) (Exam, error) {
-	return scanExam(s.QueryRowContext(ctx, "SELECT "+examFields+fromExam+"WHERE e.teacher_id=? AND e.id=?", teacher, id))
+	return scanExam(s.QueryRowContext(ctx, "SELECT "+examFields+fromExam+"WHERE "+teacherExamAccess+" AND e.id=?", teacher, id))
 }
-func (s *Store) Regions(ctx context.Context) (map[string][]string, error) {
-	rows, err := s.QueryContext(ctx, "SELECT DISTINCT region,venue FROM exams ORDER BY region,venue")
+func (s *Store) Regions(ctx context.Context, student int64) (map[string][]string, error) {
+	rows, err := s.QueryContext(ctx, "SELECT DISTINCT e.region,e.venue FROM exams e WHERE "+studentExamAccess+" ORDER BY e.region,e.venue", student, student)
 	if err != nil {
 		return nil, err
 	}
@@ -319,6 +346,17 @@ func (s *Store) Regions(ctx context.Context) (map[string][]string, error) {
 	}
 	return data, rows.Err()
 }
+
+// The sample registration identifies databases seeded before the explicit marker.
+const demoSeededSQL = `SELECT EXISTS(SELECT 1 FROM settings WHERE key='demo_seeded')
+	OR EXISTS(SELECT 1 FROM registrations WHERE id='BM-DEMO')`
+
+func (s *Store) DemoSeeded(ctx context.Context) (bool, error) {
+	var seeded bool
+	err := s.QueryRowContext(ctx, demoSeededSQL).Scan(&seeded)
+	return seeded, err
+}
+
 func (s *Store) SeedDemo(ctx context.Context, studentHash, adminHash string, now time.Time) error {
 	return s.Transaction(ctx, func(tx *sql.Tx) error {
 		var mode string
@@ -333,6 +371,18 @@ func (s *Store) SeedDemo(ctx context.Context, studentHash, adminHash string, now
 			return err
 		}
 		if count != 0 {
+			var seeded bool
+			if err := tx.QueryRowContext(ctx, demoSeededSQL).Scan(&seeded); err != nil {
+				return err
+			}
+			if !seeded {
+				return errors.New("演示初始化需要空数据库或已初始化的演示数据库")
+			}
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO settings VALUES('demo_seeded','1') ON CONFLICT DO NOTHING"); err != nil {
+			return err
+		}
+		if count != 0 {
 			// Keep the seeded teacher's ID so older demo classes, exams and sessions still work.
 			_, err := tx.ExecContext(ctx, `UPDATE users SET username='admin',password_hash=?
 				WHERE username='teacher' AND email='teacher@example.invalid' AND role='teacher'
@@ -341,7 +391,7 @@ func (s *Store) SeedDemo(ctx context.Context, studentHash, adminHash string, now
 			if err != nil {
 				return err
 			}
-			return seedDemoExtras(ctx, tx, now)
+			return seedAuthorizedDemo(ctx, tx, now)
 		}
 		for _, u := range []User{{Username: "admin", Name: "周老师", Email: "teacher@example.invalid", Role: "teacher", Password: adminHash}, {Username: "student", Name: "林予安", Email: "student@example.invalid", Role: "student", StudentNo: "24010101", Password: studentHash}, {Username: "student2", Name: "周妍", Email: "student2@example.invalid", Role: "student", StudentNo: "24010102", Password: studentHash}} {
 			if _, err := tx.ExecContext(ctx, "INSERT INTO users(username,name,email,student_no,role,password_hash) VALUES(?,?,?,NULLIF(?,''),?,?)", u.Username, u.Name, u.Email, u.StudentNo, u.Role, u.Password); err != nil {
@@ -396,6 +446,6 @@ func (s *Store) SeedDemo(ctx context.Context, studentHash, adminHash string, now
 		if _, err = tx.ExecContext(ctx, "UPDATE exams SET published_at=? WHERE id='EX-2608'", now.Unix()); err != nil {
 			return err
 		}
-		return seedDemoExtras(ctx, tx, now)
+		return seedAuthorizedDemo(ctx, tx, now)
 	})
 }

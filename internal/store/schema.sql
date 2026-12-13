@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS grade_activity (
        (action='grades_published' AND registration_id IS NULL))
 );
 CREATE INDEX IF NOT EXISTS grade_activity_exam ON grade_activity(exam_id,id DESC);
+CREATE INDEX IF NOT EXISTS grade_activity_registration ON grade_activity(registration_id,id DESC);
 CREATE TABLE IF NOT EXISTS classes (
  id INTEGER PRIMARY KEY, teacher_id INTEGER NOT NULL REFERENCES users(id), name TEXT NOT NULL,
  UNIQUE(teacher_id,name)
@@ -90,3 +91,18 @@ CREATE VIEW IF NOT EXISTS exam_statistics AS
  FROM exams e LEFT JOIN registrations r ON r.exam_id=e.id
  LEFT JOIN orders o ON o.registration_id=r.id AND o.state='paid'
  GROUP BY e.id,e.teacher_id;
+
+CREATE TABLE IF NOT EXISTS verified_classes (
+ class_id INTEGER PRIMARY KEY REFERENCES classes(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS campus_exam_organizers (
+ teacher_id INTEGER PRIMARY KEY REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS authority_activity (
+ id INTEGER PRIMARY KEY, action TEXT NOT NULL, subject TEXT NOT NULL,
+ previous_teacher INTEGER REFERENCES users(id), teacher INTEGER REFERENCES users(id),
+ reference TEXT NOT NULL, occurred_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS authorized_exams (
+ exam_id TEXT PRIMARY KEY REFERENCES exams(id) ON DELETE CASCADE
+);

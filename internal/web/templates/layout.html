@@ -13,3 +13,6 @@
 {{define "pager"}}<div class="pagination"><span class="note">共 {{.Count}} 条 · 第 {{.Page}} / {{.Pages}} 页</span><div class="actions">{{if .Previous}}<a class="btn secondary" data-exam-page-link href="{{.Previous}}">上一页</a>{{else}}<button class="btn secondary" disabled>上一页</button>{{end}}{{if .Next}}<a class="btn secondary" data-exam-page-link href="{{.Next}}">下一页</a>{{else}}<button class="btn secondary" disabled>下一页</button>{{end}}</div></div>{{end}}
 {{define "state-filter"}}<label>报名状态<select name="state"><option value="">全部状态</option><option value="pending" {{if eq .State "pending"}}selected{{end}}>待缴费</option><option value="confirmed" {{if eq .State "confirmed"}}selected{{end}}>已缴费</option><option value="expired" {{if eq .State "expired"}}selected{{end}}>已失效</option></select></label>{{end}}
 {{define "teacher-exam-select"}}<label>考试场次<select name="exam">{{range .Exams}}<option value="{{.ID}}" {{if eq $.ExamID .ID}}selected{{end}}>{{.Title}} · {{date .Starts}} · {{.Region}}</option>{{end}}</select></label>{{end}}
+
+{{define "exam-emblem"}}<span class="exam-watermark" aria-hidden="true"></span>{{end}}
+{{define "exam-icon"}}<span class="exam-icon" aria-hidden="true"></span>{{end}}

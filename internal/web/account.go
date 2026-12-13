@@ -63,7 +63,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, u store.
 	}
 	s.cookies.Set(w, "session", "", -1)
 	s.cookies.Set(w, "csrf", "", -1)
-	http.Redirect(w, r, "/login?password=changed", http.StatusSeeOther)
+	http.Redirect(w, r, loginPath(u.Role)+"?password=changed", http.StatusSeeOther)
 }
 
 func (s *Server) clearOtherSessions(w http.ResponseWriter, r *http.Request, u store.User) {

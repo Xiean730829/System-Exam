@@ -51,13 +51,16 @@ func run(logger *slog.Logger) error {
 	checkDB := flag.Bool("check-db", false, "检查 EXAM_DB 的 SQLite 完整性和外键")
 	resetUser := flag.String("reset-user", "", "用 EXAM_NEW_PASSWORD 重置已存在的账号密码")
 	reviewPayments := flag.Bool("payment-review", false, "列出待人工排查的微信订单")
-	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	mode := env("EXAM_PAYMENT_MODE", "mock")
 	if mode != "mock" && mode != "wechat" {
 		return errors.New("EXAM_PAYMENT_MODE 只接受 mock 或 wechat")
 	}
+	if len(os.Args) > 1 && os.Args[1] == "permissions" {
+		return managePermissions(ctx, logger, env("EXAM_DB", "data/"+mode+".db"), mode, os.Args[2:])
+	}
+	flag.Parse()
 	if *demo && mode != "mock" {
 		return errors.New("演示初始化只适用于模拟模式")
 	}
@@ -87,6 +90,13 @@ func run(logger *slog.Logger) error {
 	if mode == "wechat" && parsed.Scheme != "https" {
 		return errors.New("真实支付模式要求 EXAM_ORIGIN 使用 HTTPS")
 	}
+	trustProxy := os.Getenv("EXAM_TRUST_PROXY") == "1"
+	if *demo && (parsed.Scheme != "http" || trustProxy) {
+		return errors.New("演示账号仅允许本机直连 HTTP")
+	}
+	if *create == "" && parsed.Scheme == "https" && !trustProxy {
+		return errors.New("HTTPS 服务需要同机反向代理并设置 EXAM_TRUST_PROXY=1")
+	}
 	if mode == "mock" && parsed.Scheme == "http" && parsed.Host != address {
 		return errors.New("模拟 HTTP 的站点 Origin 必须对应本地监听地址")
 	}
@@ -111,6 +121,15 @@ func run(logger *slog.Logger) error {
 		}
 		logger.Info("已创建内部账号", "role", *role)
 		return nil
+	}
+	if !*demo {
+		seeded, err := db.DemoSeeded(ctx)
+		if err != nil {
+			return err
+		}
+		if seeded {
+			return errors.New("检测到演示数据库，请使用 -demo 本机运行或为正式环境指定独立的 EXAM_DB")
+		}
 	}
 	if *demo {
 		hash, err := auth.HashPassword("Classroom-demo-2026!")
@@ -155,7 +174,7 @@ func run(logger *slog.Logger) error {
 			return err
 		}
 	}
-	handler, err := web.New(web.Config{Origin: origin, NotifyHost: notifyHost, Demo: *demo, TrustProxy: os.Getenv("EXAM_TRUST_PROXY") == "1", Store: db, Payments: p, Mail: mailer, Logger: logger})
+	handler, err := web.New(web.Config{Origin: origin, NotifyHost: notifyHost, Demo: *demo, TrustProxy: trustProxy, Store: db, Payments: p, Mail: mailer, Logger: logger})
 	if err != nil {
 		return err
 	}

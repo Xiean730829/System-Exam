@@ -162,8 +162,9 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { <-s.authWork }()
 	hash, err := auth.HashPassword(password)
+	var role string
 	if err == nil {
-		err = s.config.Store.Reset(r.Context(), auth.TokenHash(token), hash, time.Now())
+		role, err = s.config.Store.Reset(r.Context(), auth.TokenHash(token), hash, time.Now())
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		s.fail(w, r, store.User{}, 400, "链接已使用或已失效。")
@@ -175,5 +176,5 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	s.cookies.Set(w, "session", "", -1)
 	s.cookies.Set(w, "csrf", "", -1)
-	http.Redirect(w, r, "/login?password=changed", http.StatusSeeOther)
+	http.Redirect(w, r, loginPath(role)+"?password=changed", http.StatusSeeOther)
 }

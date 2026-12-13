@@ -27,7 +27,7 @@ func (s *Server) exams(w http.ResponseWriter, r *http.Request, u store.User) {
 		f.From = from.Unix()
 		f.Until = from.AddDate(0, 1, 0).Unix()
 	}
-	options, err := s.config.Store.Regions(r.Context())
+	options, err := s.config.Store.Regions(r.Context(), u.ID)
 	if err != nil {
 		s.dbError(w, r, u, err)
 		return
@@ -49,8 +49,17 @@ func (s *Server) exams(w http.ResponseWriter, r *http.Request, u store.User) {
 		return
 	}
 	regions, venues := locationOptions(options, f.Region)
-	s.view(w, r, "exams", Data{Title: "考试报名", View: "exams", User: u, Exams: out, Progress: progress, Search: f.Search, Region: f.Region, Venue: f.Venue, Month: month, Regions: regions, Venues: venues, Open: f.Open, Page: page, Pages: pages, Count: count, Size: size, Previous: prev, Next: next, Now: now.Unix()}, 0)
+	s.view(w, r, "exams", Data{Title: "考试报名", View: "exams", User: u, Exams: out, Progress: progress, Search: f.Search, Region: f.Region, Venue: f.Venue, Month: month, Regions: regions, Venues: venues, ReturnTo: examListReturn(r.URL.RequestURI()), Open: f.Open, Page: page, Pages: pages, Count: count, Size: size, Previous: prev, Next: next, Now: now.Unix()}, 0)
 }
+func examListReturn(raw string) string {
+	back := loginReturn("student", raw)
+	path, _, _ := strings.Cut(back, "?")
+	if path != "/student/exams" || back == path {
+		return ""
+	}
+	return back
+}
+
 func locationOptions(options map[string][]string, region string) ([]string, []string) {
 	var regions, venues []string
 	for city, points := range options {
@@ -64,7 +73,7 @@ func locationOptions(options map[string][]string, region string) ([]string, []st
 	return regions, venues
 }
 func (s *Server) exam(w http.ResponseWriter, r *http.Request, u store.User) {
-	exam, err := s.config.Store.Exam(r.Context(), r.PathValue("exam"))
+	exam, err := s.config.Store.StudentExam(r.Context(), u.ID, r.PathValue("exam"))
 	if err != nil {
 		s.dbError(w, r, u, err)
 		return
@@ -79,7 +88,7 @@ func (s *Server) exam(w http.ResponseWriter, r *http.Request, u store.User) {
 		s.dbError(w, r, u, err)
 		return
 	}
-	s.view(w, r, "exam", Data{Title: "场次详情", View: "exams", User: u, Exam: exam, Progress: progress, CanEnroll: eligible}, 0)
+	s.view(w, r, "exam", Data{Title: "场次详情", View: "exams", User: u, Exam: exam, Progress: progress, CanEnroll: eligible, ReturnTo: examListReturn(r.URL.Query().Get("back"))}, 0)
 }
 func (s *Server) enroll(w http.ResponseWriter, r *http.Request, u store.User) {
 	if !s.takeSlot(w, r, u, s.bookings, "报名请求较多，请返回场次后重试。") {
@@ -92,6 +101,10 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request, u store.User) {
 	if errors.Is(err, context.DeadlineExceeded) || store.IsBusy(err) {
 		w.Header().Set("Retry-After", "5")
 		s.fail(w, r, u, http.StatusServiceUnavailable, "暂时无法确认报名，请先查看「我的报名」再重试。")
+		return
+	}
+	if errors.Is(err, store.ErrExamScope) {
+		s.fail(w, r, u, http.StatusNotFound, "场次不存在或当前账号无法报名。")
 		return
 	}
 	if err != nil {
@@ -185,6 +198,23 @@ func (s *Server) openPay(w http.ResponseWriter, r *http.Request, u store.User) {
 	}
 	http.Redirect(w, r, "/student/pay/"+o.ID, 303)
 }
+func (s *Server) releaseSeat(w http.ResponseWriter, r *http.Request, u store.User) {
+	id := r.PathValue("id")
+	err := s.config.Store.ReleaseSeat(r.Context(), u.ID, id)
+	switch {
+	case errors.Is(err, store.ErrPaymentStarted):
+		o, ok := s.paymentOrder(w, r, u)
+		if ok {
+			s.view(w, r, "pay", Data{Title: "报名缴费", View: "mine", User: u, Order: o,
+				Error: "这笔订单已进入付款流程，请先核对付款结果。"}, http.StatusConflict)
+		}
+	case err != nil:
+		s.dbError(w, r, u, err)
+	default:
+		http.Redirect(w, r, "/student/pay/"+id, http.StatusSeeOther)
+	}
+}
+
 func (s *Server) syncPay(w http.ResponseWriter, r *http.Request, u store.User) {
 	o, ok := s.paymentOrder(w, r, u)
 	if !ok {
@@ -236,26 +266,6 @@ func (s *Server) mockPay(w http.ResponseWriter, r *http.Request, u store.User) {
 	}
 	http.Redirect(w, r, "/student/pay/"+o.ID, 303)
 }
-func (s *Server) notify(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 128<<10)
-	receipt, err := s.config.Payments.Gateway.Verify(r.Context(), r)
-	if err != nil {
-		http.Error(w, "invalid notification", 400)
-		return
-	}
-	if err = s.config.Store.Confirm(r.Context(), receipt); err != nil {
-		if errors.Is(err, store.ErrPaymentMismatch) || errors.Is(err, sql.ErrNoRows) {
-			s.config.Logger.Warn("回调订单不匹配", "order", receipt.OrderID)
-			http.Error(w, "order mismatch", 400)
-			return
-		}
-		s.config.Logger.Error("保存支付回调失败", "order", receipt.OrderID)
-		http.Error(w, "retry", 500)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
 func (s *Server) admissionTicket(w http.ResponseWriter, r *http.Request, u store.User) {
 	ticket, err := s.config.Store.AdmissionTicket(r.Context(), u.ID, r.PathValue("id"))
 	if errors.Is(err, sql.ErrNoRows) {

@@ -92,8 +92,12 @@ func TestPrivateEnrollmentFlow(t *testing.T) {
 	}
 	login := func(c *http.Client, name, password, home string) {
 		t.Helper()
-		f := url.Values{"csrf": {csrf(req(c, "/login", nil))}, "username": {name}, "password": {password}}
-		r := req(c, "/login", f)
+		entry := "/login"
+		if strings.HasPrefix(home, "/teacher/") {
+			entry = "/teacher/login"
+		}
+		f := url.Values{"csrf": {csrf(req(c, entry, nil))}, "username": {name}, "password": {password}}
+		r := req(c, entry, f)
 		if r.status != 303 || r.location != home {
 			t.Fatalf("登录跳转失败: %+v", r)
 		}
@@ -105,6 +109,10 @@ func TestPrivateEnrollmentFlow(t *testing.T) {
 		t.Fatalf("匿名请求未要求登录: %+v", r)
 	}
 	login(student, "student", "Classroom-demo-2026!", "/student/exams")
+	wrongEntry := url.Values{"csrf": {csrf(req(teacher, "/teacher/login", nil))}, "username": {"student"}, "password": {"Classroom-demo-2026!"}}
+	if r := req(teacher, "/teacher/login", wrongEntry); r.status != 401 {
+		t.Fatalf("学生可从教师入口建立会话: %d", r.status)
+	}
 	login(teacher, "admin", auth.DemoAdminPassword, "/teacher/exams")
 	login(other, "student2", "Classroom-demo-2026!", "/student/exams")
 	if r := req(student, "/teacher/classes", nil); r.status != 403 {
@@ -117,9 +125,18 @@ func TestPrivateEnrollmentFlow(t *testing.T) {
 	if listing.status != 200 || strings.Contains(listing.body, "<html") || !strings.Contains(listing.body, "济南市") {
 		t.Fatalf("分页片段错误: %+v", listing)
 	}
+	back := "/student/exams?region=" + url.QueryEscape("济南市") + "&size=3"
+	if r := req(student, "/student/exams/EX-2602?back="+url.QueryEscape(back), nil); r.status != 200 ||
+		!strings.Contains(r.body, "返回筛选结果") || !strings.Contains(r.body, "size=3") {
+		t.Fatalf("场次详情丢失筛选上下文: %d", r.status)
+	}
+	if r := req(student, "/student/exams/EX-2602?back="+url.QueryEscape("https://outside.example/"), nil); r.status != 200 ||
+		strings.Contains(r.body, "outside.example") || strings.Contains(r.body, "返回筛选结果") {
+		t.Fatalf("外部地址被用于返回按钮: %d", r.status)
+	}
 	detail := req(student, "/student/exams/EX-2601", nil)
 	r := req(student, "/student/exams/EX-2601/register", url.Values{"csrf": {csrf(detail)}})
-	if r.status != 303 || !strings.Contains(detail.body, "theme-cet") || !strings.HasPrefix(r.location, "/student/pay/EXAM") {
+	if r.status != 303 || !strings.Contains(detail.body, "theme-english") || !strings.HasPrefix(r.location, "/student/pay/EXAM") {
 		t.Fatalf("报名失败: %+v", r)
 	}
 	pay := r.location
@@ -198,7 +215,7 @@ func TestPrivateEnrollmentFlow(t *testing.T) {
 		t.Fatalf("未录入成绩时核对页有误: %d", review.status)
 	}
 	teacherToken := csrf(req(teacher, "/teacher/grades?exam=EX-2601", nil))
-	grade := url.Values{"csrf": {teacherToken}, "exam": {"EX-2601"}, "registration": {match[1]}, "score": {"88"}}
+	grade := url.Values{"csrf": {teacherToken}, "exam": {"EX-2601"}, "registration": {match[1]}, "score": {"88"}, "grade_revision": {"0"}}
 	if r = req(teacher, "/teacher/grades", grade); r.status != 303 {
 		t.Fatalf("保存成绩草稿失败: %d", r.status)
 	}
@@ -211,14 +228,23 @@ func TestPrivateEnrollmentFlow(t *testing.T) {
 			}
 			return m[1]
 		}
-		return url.Values{"csrf": {csrf(resp)}, "exam": {"EX-2601"}, "revision": {value("revision")}, "review": {value("review")}}
+		return url.Values{"csrf": {csrf(resp)}, "exam": {"EX-2601"}, "revision": {value("revision")}, "review": {value("review")}, "deadline": {value("deadline")}, "current": {auth.DemoAdminPassword}}
 	}
 	if r = req(teacher, "/teacher/publish", url.Values{"csrf": {teacherToken}, "exam": {"EX-2601"}}); r.status != 409 {
 		t.Fatalf("未核对即可发布: %d", r.status)
 	}
 	stale := publishForm(req(teacher, reviewPath, nil))
 	grade.Set("score", "93")
-	if r = req(teacher, "/teacher/grades", grade); r.status != 303 {
+	if r = req(teacher, "/teacher/grades", grade); r.status != 303 || !strings.Contains(r.location, "grade=changed") {
+		t.Fatalf("旧草稿没有提示冲突: %d %s", r.status, r.location)
+	}
+	latest := req(teacher, r.location, nil)
+	revision := regexp.MustCompile(`name="grade_revision" value="([1-9][0-9]*)"`).FindStringSubmatch(latest.body)
+	if len(revision) != 2 || !strings.Contains(latest.body, "该考生的成绩已在其他页面更新") {
+		t.Fatal("冲突后没有显示最新成绩和版本")
+	}
+	grade.Set("grade_revision", revision[1])
+	if r = req(teacher, "/teacher/grades", grade); r.status != 303 || !strings.Contains(r.location, "grade=saved") {
 		t.Fatalf("修改成绩草稿失败: %d", r.status)
 	}
 	if r = req(teacher, "/teacher/publish", stale); r.status != 303 || !strings.Contains(r.location, "refresh=1") {
@@ -226,6 +252,18 @@ func TestPrivateEnrollmentFlow(t *testing.T) {
 	}
 	if r = req(student, "/student/scores?exam=EX-2601", nil); !strings.Contains(r.body, "尚未发布") || strings.Contains(r.body, "93 分") {
 		t.Fatalf("成绩草稿可被学生读取: %d", r.status)
+	}
+	validReview := publishForm(req(teacher, reviewPath, nil))
+	anotherTeacherSession := client()
+	login(anotherTeacherSession, "admin", auth.DemoAdminPassword, "/teacher/exams")
+	validReview.Set("csrf", csrf(req(anotherTeacherSession, reviewPath, nil)))
+	if r = req(anotherTeacherSession, "/teacher/publish", validReview); r.status != 409 {
+		t.Fatalf("发布核对可在另一会话使用: %d", r.status)
+	}
+	validReview.Set("csrf", teacherToken)
+	validReview.Set("current", "wrong-password")
+	if r = req(teacher, "/teacher/publish", validReview); r.status != 403 {
+		t.Fatalf("无需正确密码即可发布成绩: %d", r.status)
 	}
 	if r = req(teacher, "/teacher/publish", publishForm(req(teacher, reviewPath, nil))); r.status != 303 {
 		t.Fatalf("发布成绩失败: %d", r.status)
@@ -265,11 +303,15 @@ func TestPrivateEnrollmentFlow(t *testing.T) {
 	}
 	login(reg, "candidate", "Classroom-student-123!", "/student/exams")
 	limited := req(reg, "/student/exams/EX-2702", nil)
-	if limited.status != 200 || !strings.Contains(limited.body, "当前账号不在报名名单内") || strings.Contains(limited.body, "计科 2401 班") {
+	if limited.status != 404 || strings.Contains(limited.body, "计科 2401 班") {
 		t.Fatalf("名单外学生的场次详情未正确限制: %d", limited.status)
 	}
-	if blocked := req(reg, "/student/exams/EX-2702/register", url.Values{"csrf": {csrf(limited)}}); blocked.status != 403 {
-		t.Fatalf("名单外学生可以通过报名接口占位: %d", blocked.status)
+	list := req(reg, "/student/exams?all=1&q=EX-2702", nil)
+	if list.status != 200 || strings.Contains(list.body, "计算机基础") {
+		t.Fatalf("名单外学生可搜索到班级专场: %d", list.status)
+	}
+	if blocked := req(reg, "/student/exams/EX-2702/register", url.Values{"csrf": {csrf(req(reg, "/account", nil))}}); blocked.status != 404 {
+		t.Fatalf("名单外学生可以通过报名接口探测场次: %d", blocked.status)
 	}
 
 	if r = req(reg, "/teacher/classes", nil); r.status != 403 {
@@ -318,8 +360,27 @@ func TestPrivateEnrollmentFlow(t *testing.T) {
 		t.Fatalf("重置链接可以重复使用: %d", r.status)
 	}
 	login(recovering, "candidate", resetPassword, "/student/exams")
+	teacherPages := req(client(), "/teacher/grades?exam=EX-2601", nil)
+	backURL, err := url.Parse(teacherPages.location)
+	if err != nil || backURL.Path != "/teacher/login" || backURL.Query().Get("next") != "/teacher/grades?exam=EX-2601" {
+		t.Fatalf("教师登录未保留原场次: %s (%v)", teacherPages.location, err)
+	}
+	switcher := client()
+	login(switcher, "student2", "Classroom-demo-2026!", "/student/exams")
+	oldCookies := switcher.Jar.Cookies(&url.URL{Scheme: "http", Host: server.Listener.Addr().String()})
+	loginForm := req(switcher, teacherPages.location, nil)
+	teacherSignIn := url.Values{"csrf": {csrf(loginForm)}, "username": {"admin"},
+		"password": {auth.DemoAdminPassword}, "next": {"/teacher/grades?exam=EX-2601"}}
+	if r = req(switcher, "/teacher/login", teacherSignIn); r.location != "/teacher/grades?exam=EX-2601" {
+		t.Fatalf("教师登录后未返回场次: %d %s", r.status, r.location)
+	}
+	restored := client()
+	restored.Jar.SetCookies(&url.URL{Scheme: "http", Host: server.Listener.Addr().String()}, oldCookies)
+	if r = req(restored, "/student/exams", nil); !strings.HasPrefix(r.location, "/login") {
+		t.Fatalf("账号切换后旧浏览器会话仍有效: %d", r.status)
+	}
 	logout := req(student, "/logout", url.Values{"csrf": {token}})
-	if logout.status != 303 || req(student, pay, nil).location != "/login" {
+	if logout.status != 303 || req(student, pay, nil).location != "/login?next="+url.QueryEscape(pay) {
 		t.Fatal("退出后会话仍可访问订单")
 	}
 }

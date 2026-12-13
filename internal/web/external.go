@@ -10,20 +10,20 @@ import (
 )
 
 type officialExam struct {
-	ID, Title, Organizer, Category, Summary string
-	Signup, Guide                           string
+	ID, Title, Organizer, Category, Summary, Theme string
+	Signup, Guide                                  string
 }
 
 var officialExams = []officialExam{
-	{"cet", "全国大学英语四、六级考试", "教育部教育考试院", "语言", "先向所在学校确认报考资格和报名安排。",
+	{"cet", "全国大学英语四、六级考试", "教育部教育考试院", "语言", "先向所在学校确认报考资格和报名安排。", "cet",
 		"https://www.neea.edu.cn/html1/folder/19092/1630-1.htm", "https://cet.neea.edu.cn/"},
-	{"ncre", "全国计算机等级考试", "教育部教育考试院", "计算机", "按省级承办机构公告选择考区、考点和科目。",
+	{"ncre", "全国计算机等级考试", "教育部教育考试院", "计算机", "按省级承办机构公告选择考区、考点和科目。", "ncre",
 		"https://ncre-bm.neea.cn/", "https://ncre.neea.edu.cn/"},
-	{"psc", "国家普通话水平测试", "国家普通话水平测试网", "语言", "查看测试站点公告，确认面向学生或社会考生的批次。",
+	{"psc", "国家普通话水平测试", "国家普通话水平测试网", "语言", "查看测试站点公告，确认面向学生或社会考生的批次。", "mandarin",
 		"https://bm.cltt.org/", "https://www.cltt.org/"},
-	{"software", "计算机软件资格考试（软考）", "中国计算机技术职业资格网", "计算机", "以所在地考试机构公布的资格、科目和审核安排为准。",
+	{"software", "计算机软件资格考试（软考）", "中国计算机技术职业资格网", "计算机", "以所在地考试机构公布的资格、科目和审核安排为准。", "software",
 		"https://bm.ruankao.org.cn/sign/welcome", "https://www.ruankao.org.cn/"},
-	{"builder", "一级建造师职业资格考试", "中国人事考试网", "职业资格", "先核对学历、专业和相关工作年限，再选择考区。",
+	{"builder", "一级建造师职业资格考试", "中国人事考试网", "职业资格", "先核对学历、专业和相关工作年限，再选择考区。", "build",
 		"https://zg.cpta.com.cn/examfront/", "https://www.cpta.com.cn/"},
 }
 

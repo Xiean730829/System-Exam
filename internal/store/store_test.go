@@ -30,6 +30,9 @@ func TestSeatOrderAndGradeTransactions(t *testing.T) {
 	}
 	e := Exam{ID: "EX-1", Title: "计算机应用", Region: "潍坊市", Venue: "主校区", Room: "A101",
 		Opens: now.Add(-time.Hour).Unix(), Closes: now.Add(time.Hour).Unix(), Starts: now.Add(2 * time.Hour).Unix(), Ends: now.Add(3 * time.Hour).Unix(), Fee: 3000, Capacity: 1}
+	if err = db.SetCampusExamAuthority(ctx, "teacher", "TEST", true, now); err != nil {
+		t.Fatal(err)
+	}
 	if err = db.CreateExam(ctx, 3, e); err != nil {
 		t.Fatal(err)
 	}
@@ -98,14 +101,28 @@ func TestSeatOrderAndGradeTransactions(t *testing.T) {
 		t.Fatalf("重复入账或已付订单被关闭: %+v %v", report, err)
 	}
 	later := now.Add(4 * time.Hour)
-	if err = db.Publish(ctx, 3, e.ID, 0, later); !errors.Is(err, sql.ErrNoRows) {
+	var teacherHash string
+	if err = db.QueryRowContext(ctx, "SELECT password_hash FROM users WHERE id=3").Scan(&teacherHash); err != nil {
+		t.Fatal(err)
+	}
+	const session = "teacher-session"
+	if err = db.CreateSession(ctx, 3, teacherHash, session, "", later.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Publish(ctx, 3, session, e.ID, 0, later); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("未录入即发布: %v", err)
 	}
-	if err = db.SaveGrade(ctx, 4, e.ID, order.Registration, 90, later); !errors.Is(err, sql.ErrNoRows) {
+	if err = db.SaveGrade(ctx, 4, e.ID, order.Registration, 90, 0, later); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("其他教师修改成绩: %v", err)
 	}
-	if err = db.SaveGrade(ctx, 3, e.ID, order.Registration, 92, later); err != nil {
+	if err = db.SaveGrade(ctx, 3, e.ID, order.Registration, 92, 0, later); err != nil {
 		t.Fatal(err)
+	}
+	if err = db.SaveGrade(ctx, 3, e.ID, order.Registration, 89, 0, later); !errors.Is(err, ErrGradeChanged) {
+		t.Fatalf("旧版本覆盖了成绩: %v", err)
+	}
+	if err = db.SaveGrade(ctx, 3, e.ID, order.Registration, 92, 0, later); err != nil {
+		t.Fatalf("相同成绩重试失败: %v", err)
 	}
 	score, err := db.Score(ctx, order.StudentID, e.ID, order.Registration)
 	if err != nil || score.Score.Valid {
@@ -115,10 +132,13 @@ func TestSeatOrderAndGradeTransactions(t *testing.T) {
 	if err != nil || release.Revision == 0 || release.Graded != 1 {
 		t.Fatalf("发布核对统计不正确: %+v %v", release, err)
 	}
-	if err = db.Publish(ctx, 3, e.ID, 0, later); !errors.Is(err, sql.ErrNoRows) {
+	if err = db.Publish(ctx, 3, session, e.ID, 0, later); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("过期版本可发布: %v", err)
 	}
-	if err = db.Publish(ctx, 3, e.ID, release.Revision, later); err != nil {
+	if err = db.Publish(ctx, 3, "expired-session", e.ID, release.Revision, later); !errors.Is(err, ErrSessionExpired) {
+		t.Fatalf("失效会话可以发布成绩: %v", err)
+	}
+	if err = db.Publish(ctx, 3, session, e.ID, release.Revision, later); err != nil {
 		t.Fatal(err)
 	}
 	events, err := db.GradeEvents(ctx, 3, e.ID)
@@ -182,7 +202,11 @@ func TestClassLimitedExam(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	exam, err := s.Exam(ctx, "EX-2702")
+	member, err := s.UserByUsername(ctx, "student")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exam, err := s.StudentExam(ctx, member.ID, "EX-2702")
 	if err != nil || exam.ClassID == 0 {
 		t.Fatalf("缺少班级专场: %+v %v", exam, err)
 	}
@@ -191,12 +215,8 @@ func TestClassLimitedExam(t *testing.T) {
 	if err = s.CreateExam(ctx, teacher.ID, foreign); !errors.Is(err, ErrExamScope) {
 		t.Fatalf("借用另一教师的班级未被拒绝: %v", err)
 	}
-	if _, err = s.Exam(ctx, foreign.ID); !errors.Is(err, sql.ErrNoRows) {
+	if err = s.QueryRowContext(ctx, "SELECT id FROM exams WHERE id=?", foreign.ID).Scan(new(string)); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("创建被拒绝的场次后仍留下记录: %v", err)
-	}
-	member, err := s.UserByUsername(ctx, "student")
-	if err != nil {
-		t.Fatal(err)
 	}
 	order, err := s.Enroll(ctx, member.ID, exam.ID, "mock", now)
 	if err != nil || order.ID == "" {
